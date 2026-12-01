@@ -129,8 +129,7 @@ export function normalizeUsage(usage) {
   assignNumber("total_tokens", usage?.total_tokens);
   assignNumber("cache_read_input_tokens", usage?.cache_read_input_tokens);
   assignNumber("cache_creation_input_tokens", usage?.cache_creation_input_tokens);
-  // 1h-TTL subset of cache_creation_input_tokens (billed at 2x input, not 1.25x)
-  assignNumber("cache_creation_1h_input_tokens", usage?.cache_creation_1h_input_tokens);
+  assignNumber("cache_creation_1h_input_tokens", usage?.cache_creation_1h_input_tokens ?? usage?.cache_creation?.ephemeral_1h_input_tokens);
   assignNumber("cached_tokens", usage?.cached_tokens);
   assignNumber("reasoning_tokens", usage?.reasoning_tokens);
 
@@ -207,9 +206,10 @@ export function canonicalizeUsage(usage) {
     cached_tokens: cached,
     cache_creation_input_tokens: cacheCreation,
   };
+  // Anthropic 1-hour cache writes (subset of cache_creation, billed at 2x input).
+  const cacheCreation1h = Math.min(cacheCreation, num(usage.cache_creation_1h_input_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens));
+  if (cacheCreation1h > 0) result.cache_creation_1h_input_tokens = cacheCreation1h;
   if (reasoning > 0) result.reasoning_tokens = reasoning;
-  const cache1h = num(usage.cache_creation_1h_input_tokens);
-  if (cache1h > 0) result.cache_creation_1h_input_tokens = cache1h;
   return result;
 }
 
@@ -263,7 +263,8 @@ export function extractUsage(chunk) {
       prompt_tokens: chunk.usage.input_tokens || 0,
       completion_tokens: chunk.usage.output_tokens || 0,
       cache_read_input_tokens: chunk.usage.cache_read_input_tokens,
-      cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens
+      cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens,
+      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens
     });
   }
 
