@@ -6,6 +6,7 @@ import {
   deleteProviderConnection,
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
+import { normalizeProfile } from "open-sse/providers/requestProfile.js";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -130,6 +131,12 @@ export async function PUT(request, { params }) {
       )
     ) {
       const incomingProviderSpecificData = { ...(providerSpecificData || {}) };
+      // Per-account request profile: validated at this boundary; null/empty clears it.
+      if ("requestProfile" in incomingProviderSpecificData) {
+        const { profile, error } = normalizeProfile(incomingProviderSpecificData.requestProfile);
+        if (error) return NextResponse.json({ error }, { status: 400 });
+        incomingProviderSpecificData.requestProfile = profile;
+      }
       const isAwsCredential = usesAwsCredentialForm(existing.provider);
       // The edit form cannot read the stored token back. An empty password field means
       // keep the saved credential; null explicitly removes it.

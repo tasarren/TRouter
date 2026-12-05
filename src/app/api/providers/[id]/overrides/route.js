@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { resolveProviderAlias } from "open-sse/services/model.js";
+import { normalizeProfile, BLOCKED_HEADERS } from "open-sse/providers/requestProfile.js";
 
 export const dynamic = "force-dynamic";
 
@@ -10,23 +11,15 @@ const MAX_HEADERS = 20;
 const MAX_HEADER_VALUE_LENGTH = 8192;
 // RFC 7230 token subset: letters, digits, hyphen (no spaces, no unicode)
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
-// Request-structure / auth headers a user override must never touch
-const BLOCKED_HEADERS = new Set([
-  "host",
-  "content-length",
-  "content-type",
-  "connection",
-  "transfer-encoding",
-  "authorization",
-  "cookie",
-]);
-
 /**
  * Validate + normalize an override payload. Returns { override } or { error }.
  * An override with no headers is normalized to null (= delete).
  */
-function normalizeOverride({ headers }) {
+function normalizeOverride({ headers, profile }) {
   const out = {};
+  const normalized = normalizeProfile(profile);
+  if (normalized.error) return { error: normalized.error };
+  if (normalized.profile) out.profile = normalized.profile;
 
   if (headers !== undefined && headers !== null) {
     if (typeof headers !== "object" || Array.isArray(headers)) {
@@ -76,6 +69,7 @@ export async function GET(request, { params }) {
     // truth, so the UI pre-fills exactly what this provider sends upstream.
     return NextResponse.json({
       headers: override.headers || {},
+      profile: override.profile || null,
       builtinHeaders: PROVIDERS[canonical]?.headers || {},
     });
   } catch (error) {
@@ -85,7 +79,7 @@ export async function GET(request, { params }) {
 }
 
 /**
- * PUT /api/providers/[id]/overrides — body: { headers: {name: value} }
+ * PUT /api/providers/[id]/overrides — body: { headers: {name: value}, profile }
  * Empty payload clears the override.
  */
 export async function PUT(request, { params }) {
@@ -102,7 +96,7 @@ export async function PUT(request, { params }) {
     if (override) next[canonical] = override;
     else delete next[canonical];
     await updateSettings({ providerOverrides: next });
-    return NextResponse.json({ headers: override?.headers || {} });
+    return NextResponse.json({ headers: override?.headers || {}, profile: override?.profile || null });
   } catch (error) {
     console.log("Error saving provider overrides:", error);
     return NextResponse.json({ error: "Failed to save overrides" }, { status: 500 });

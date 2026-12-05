@@ -485,7 +485,17 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   const clis = detectClis(options?.headers);
   if (clis.length) {
     for (const id of clis) void ensureCliVersion(id, rawFetch);
-    options = { ...options, headers: applyCliVersions(options.headers, clis) };
+    // Headers a user request profile set on purpose (e.g. a pinned User-Agent) keep their value.
+    const pinned = options.pinnedHeaders;
+    const rewritten = applyCliVersions(options.headers, clis);
+    if (pinned && rewritten && !Array.isArray(rewritten) && !(rewritten instanceof Headers)) {
+      for (const name of pinned) if (name in options.headers) rewritten[name] = options.headers[name];
+    }
+    options = { ...options, headers: rewritten };
+  }
+  if (options?.pinnedHeaders) {
+    const { pinnedHeaders, ...rest } = options;
+    options = rest;
   }
   const targetUrl = typeof url === "string" ? url : url.toString();
 

@@ -8,6 +8,7 @@ import { buildClineHeaders } from "../shared/clineAuth.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { sanitizeClaudeRequestParams } from "../utils/claudeRequestRules.js";
+import { profileBodyOption } from "../providers/requestProfile.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
@@ -130,7 +131,9 @@ export class DefaultExecutor extends BaseExecutor {
 
     const finalBody = injectReasoningContent({ provider: this.provider, model, body: transformed });
     // Only first-party Claude: drop the parameter combinations Anthropic answers with 400.
-    return this.provider === "claude" ? sanitizeClaudeRequestParams(finalBody, this.provider) : finalBody;
+    return this.provider === "claude" && profileBodyOption(credentials?.requestProfile, "requestCleanup")
+      ? sanitizeClaudeRequestParams(finalBody, this.provider)
+      : finalBody;
   }
 
   applyNousAttribution(model, body, stream, credentials) {

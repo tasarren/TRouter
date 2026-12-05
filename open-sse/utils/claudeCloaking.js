@@ -3,16 +3,20 @@ import { CLAUDE_TOOL_SUFFIX, CC_DEFAULT_TOOLS } from "../config/appConstants.js"
 import "../providers/shared.js";
 import { getCliVersion } from "./cliVersion.js";
 import { CLAUDE_BLOCK } from "../translator/schema/blocks.js";
+import { profileBodyOption } from "../providers/requestProfile.js";
 
 const CC_ENTRYPOINT = "sdk-cli";
 
 // Generate the billing header expected from current Claude Code clients.
 // x-anthropic-billing-header: cc_version=<ver>.<build>; cc_entrypoint=sdk-cli; cch=<hash>;
-function generateBillingHeader(payload) {
-  const content = JSON.stringify(payload);
-  const cch = createHash("sha256").update(content).digest("hex").slice(0, 5);
+// options (request profile): entrypoint; cch "random" (default) or "none" (the real
+// 2.1.337 client sends no cch, see the 2026-12-05 capture).
+function generateBillingHeader(payload, { entrypoint = CC_ENTRYPOINT, cch = "random" } = {}) {
   const buildHash = randomBytes(2).toString("hex").slice(0, 3);
-  return `x-anthropic-billing-header: cc_version=${getCliVersion("claude")}.${buildHash}; cc_entrypoint=${CC_ENTRYPOINT}; cch=${cch};`;
+  const base = `x-anthropic-billing-header: cc_version=${getCliVersion("claude")}.${buildHash}; cc_entrypoint=${entrypoint};`;
+  if (cch === "none") return base;
+  const hash = createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 5);
+  return `${base} cch=${hash};`;
 }
 
 // Derive a deterministic UUID-v4-shaped string from a seed (stable per account)
@@ -210,29 +214,34 @@ const CC_DECOY_TOOLS = [
  * @param {string} [sessionId] - Session ID to align with X-Claude-Code-Session-Id header
  * @returns {object} Modified body
  */
-export function applyCloaking(body, apiKey, sessionId) {
+export function applyCloaking(body, apiKey, sessionId, profile = null) {
   if (!apiKey || !apiKey.includes("sk-ant-oat")) return body;
 
   const result = { ...body };
 
   // Inject billing header as system[0], preserve existing system blocks
-  const billingText = generateBillingHeader(body);
-  const billingBlock = { type: "text", text: billingText };
+  if (profileBodyOption(profile, "billingLine")) {
+    const billingText = generateBillingHeader(body, {
+      entrypoint: profileBodyOption(profile, "entrypoint"),
+      cch: profileBodyOption(profile, "cch"),
+    });
+    const billingBlock = { type: "text", text: billingText };
 
-  if (Array.isArray(result.system)) {
-    // Skip if already injected
-    if (!result.system[0]?.text?.startsWith("x-anthropic-billing-header:")) {
-      result.system = [billingBlock, ...result.system];
+    if (Array.isArray(result.system)) {
+      // Skip if already injected
+      if (!result.system[0]?.text?.startsWith("x-anthropic-billing-header:")) {
+        result.system = [billingBlock, ...result.system];
+      }
+    } else if (typeof result.system === "string") {
+      result.system = [billingBlock, { type: "text", text: result.system }];
+    } else {
+      result.system = [billingBlock];
     }
-  } else if (typeof result.system === "string") {
-    result.system = [billingBlock, { type: "text", text: result.system }];
-  } else {
-    result.system = [billingBlock];
   }
 
   // Inject fake user ID into metadata (session_id must match X-Claude-Code-Session-Id)
   const existingUserId = result.metadata?.user_id;
-  if (!existingUserId) {
+  if (!existingUserId && profileBodyOption(profile, "fakeUserId")) {
     result.metadata = { ...result.metadata, user_id: generateFakeUserID(sessionId, apiKey) };
   }
 
