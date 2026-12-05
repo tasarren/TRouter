@@ -226,14 +226,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let { provider, model } = modelInfo;
 
   // A combo member such as "cc/claude-opus-5-5[1m]" keeps the 1M marker (only the
-  // top-level body.model is stripped). Claude has no "[1m]" model id: strip it and
-  // ask for the 1M context with the beta flag, as Claude Code does.
-  // Codex "[1m]" ids are real catalog entries and stay as they are.
-  if (provider === "claude") {
-    const { model: bare, contextMarker } = stripModelContextMarker(model);
-    if (contextMarker) {
-      model = bare;
-      requestedModel = requestedModel || `${bare}[${contextMarker}]`;
+  // top-level body.model is stripped). Handle it like the top level: bare model id,
+  // marker in requestedModel. Claude also needs the 1M beta flag, as Claude Code sends it.
+  const { model: bare, contextMarker } = stripModelContextMarker(model);
+  if (contextMarker) {
+    model = bare;
+    requestedModel = requestedModel || `${bare}[${contextMarker}]`;
+    if (provider === "claude") {
       const headers = { ...(clientRawRequest?.headers || {}) };
       const betas = String(headers["anthropic-beta"] || "").split(",").map((b) => b.trim()).filter(Boolean);
       if (!betas.includes(CONTEXT_1M_BETA)) betas.push(CONTEXT_1M_BETA);

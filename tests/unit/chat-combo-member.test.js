@@ -73,13 +73,14 @@ describe("chat combo members", () => {
     expect(r.headers.get("x-9router-cache-ttl")).toBe("3600");
   });
 
-  it("keeps Codex [1m] ids and sends no cache TTL header for a non-Claude member", async () => {
+  it("strips Codex [1m] like a direct request and sends no cache TTL header for a non-Claude member", async () => {
     mocks.handleChatCore.mockImplementation(async ({ modelInfo }) => (modelInfo.provider === "claude"
       ? { success: false, status: 429, error: "rate limit", response: Response.json({ error: { message: "rate limit" } }, { status: 429 }) }
       : ok()));
     const r = await chat();
     const [, second] = mocks.handleChatCore.mock.calls.map(([a]) => a.modelInfo);
-    expect(second).toEqual({ provider: "codex", model: "gpt-6.2-sol[1m]" });
+    expect(second).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
+    expect(mocks.handleChatCore.mock.calls[1][0].clientRawRequest.headers["anthropic-beta"]).toBe("tools-2024");
     expect(r.headers.get("x-9router-model")).toBe("cx/gpt-6.2-sol[1m]");
     expect(r.headers.get("x-9router-cache-ttl")).toBeNull();
   });
