@@ -465,7 +465,20 @@ async function createBypassRequest(parsedUrl, realIP, options) {
   });
 }
 
+// NINEROUTER_READONLY_OAUTH: for a local copy of a production DB. OAuth refresh tokens
+// rotate, so a refresh here would invalidate the copy still used in production.
+// Block every refresh-token grant at the one fetch every code path goes through.
+export function isRefreshTokenGrant(body) {
+  if (body == null) return false;
+  const text = typeof body === "string" ? body : body instanceof URLSearchParams ? body.toString() : null;
+  if (text === null) return false;
+  return /grant_type["']?\s*[:=]\s*["']?refresh_token/.test(text);
+}
+
 export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
+  if (process.env.NINEROUTER_READONLY_OAUTH === "1" && isRefreshTokenGrant(options?.body)) {
+    throw new Error(`OAuth refresh blocked (NINEROUTER_READONLY_OAUTH=1): ${new URL(String(url)).host}`);
+  }
   // Keep spoofed CLI versions current (new models require a minimum CLI version).
   // Refresh in the background: the request uses the version already known, so an
   // unreachable npm registry can never add latency to the request path.
