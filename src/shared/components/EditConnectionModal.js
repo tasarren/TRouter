@@ -9,6 +9,11 @@ import Badge from "@/shared/components/Badge";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import Select from "@/shared/components/Select";
 import { usePrivate } from "@/store/privacyStore";
+import RequestProfileEditor, { profileErrors } from "@/shared/components/RequestProfileEditor";
+import { EMPTY_PROFILE, isEmptyProfile } from "open-sse/providers/requestProfile.js";
+
+// Providers with a per-account request profile (headers, beta flags, body options).
+const PROFILE_PROVIDERS = new Set(["claude"]);
 
 export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose }) {
   const priv = usePrivate();
@@ -34,6 +39,10 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [requestProfile, setRequestProfile] = useState(EMPTY_PROFILE);
+  // Provider-level settings the account inherits: registry headers and the provider profile.
+  const [inherited, setInherited] = useState({ headers: {}, profile: null });
 
   useEffect(() => {
     if (connection) {
@@ -72,10 +81,25 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         const savedRegion = connection.providerSpecificData?.region || providerCfg.defaultRegion || providerCfg.regions[0]?.id || "";
         setRegion(savedRegion);
       }
+      setRequestProfile({ ...EMPTY_PROFILE, ...(connection.providerSpecificData?.requestProfile || {}) });
+      setProfileOpen(false);
       setTestResult(null);
       setValidationResult(null);
     }
   }, [connection, isOpen]);
+
+  const hasProfile = PROFILE_PROVIDERS.has(connection?.provider);
+  useEffect(() => {
+    if (!isOpen || !hasProfile) return;
+    let cancelled = false;
+    fetch(`/api/providers/${connection.provider}/overrides`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setInherited({ headers: data.builtinHeaders || {}, profile: data.profile || null });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isOpen, hasProfile, connection?.provider]);
 
   const isOAuth = connection?.authType === "oauth";
   const isAzure = connection?.provider === "azure";
@@ -144,6 +168,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
   const handleSubmit = async () => {
     if (!connection) return;
+    const profileProblem = hasProfile ? profileErrors(requestProfile)[0] : null;
+    if (profileProblem) return;
     setSaving(true);
     try {
       const updates = {
@@ -210,6 +236,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         ...(updates.providerSpecificData || {}),
         routingDisabled: formData.routingDisabled,
         blockedModels: formData.blockedModels.split(/[\s,]+/).filter(Boolean),
+        // null clears the account profile (the API validates and normalizes it).
+        ...(hasProfile ? { requestProfile: isEmptyProfile(requestProfile) ? null : requestProfile } : {}),
       };
 
       await onSave(updates);
@@ -221,7 +249,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   if (!connection) return null;
 
   return (
-    <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose}>
+    <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose} size={profileOpen ? "full" : "md"}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"
@@ -382,6 +410,50 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
             onChange={(e) => setRegion(e.target.value)}
             options={providerRegions.map((r) => ({ value: r.id, label: r.label }))}
           />
+        )}
+
+        {hasProfile && (
+          <div className="rounded-lg border border-border">
+            <button
+              type="button"
+              aria-expanded={profileOpen}
+              onClick={() => setProfileOpen((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-2 text-left"
+            >
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <span className="material-symbols-outlined text-[18px] text-primary">tune</span>
+                Request headers &amp; identity (this account)
+                {!isEmptyProfile(requestProfile) && <Badge variant="success" size="sm">Override</Badge>}
+              </span>
+              <span className="material-symbols-outlined text-text-muted">{profileOpen ? "expand_less" : "expand_more"}</span>
+            </button>
+            {profileOpen && (
+              <div className="border-t border-border p-3">
+                <p className="mb-3 text-xs text-text-muted">
+                  Overrides the provider settings for this account only. Empty fields inherit them.
+                </p>
+                <RequestProfileEditor
+                  value={requestProfile}
+                  onChange={setRequestProfile}
+                  inheritedHeaders={inherited.headers}
+                  inheritedProfile={inherited.profile}
+                  level="account"
+                />
+                {profileErrors(requestProfile)[0] && (
+                  <p className="mt-2 text-xs text-red-500">{profileErrors(requestProfile)[0]}</p>
+                )}
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setRequestProfile(EMPTY_PROFILE)}
+                    className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+                  >
+                    Clear account override
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {!isCompatible && !isAzure && !isCloudflareAi && (
