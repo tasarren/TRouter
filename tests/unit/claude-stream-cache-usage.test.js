@@ -20,7 +20,7 @@ test("claude->openai stream usage is not double-counted", () => {
 });
 
 test("claudeCacheTtl sets the conversation breakpoint TTL; system/tools stay 1h", async () => {
-  const { prepareClaudeRequest, setClaudeMessageCacheTtl } = await import("../../open-sse/translator/formats/claude.js");
+  const { prepareClaudeRequest } = await import("../../open-sse/translator/formats/claude.js");
   const body = () => ({
     model: "claude-opus-5-5",
     system: [{ type: "text", text: "sys" }],
@@ -32,8 +32,7 @@ test("claudeCacheTtl sets the conversation breakpoint TTL; system/tools stay 1h"
     ],
   });
   for (const [ttl, expected] of [["1h", { type: "ephemeral", ttl: "1h" }], ["5m", { type: "ephemeral" }], [undefined, { type: "ephemeral" }]]) {
-    setClaudeMessageCacheTtl(ttl);
-    const out = prepareClaudeRequest(body(), "openrouter");
+    const out = prepareClaudeRequest(body(), "openrouter", null, null, null, null, null, ttl);
     expect(out.messages[1].content[0].cache_control).toEqual(expected);
     expect(out.system[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(out.tools[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });

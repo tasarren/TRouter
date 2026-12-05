@@ -481,6 +481,22 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
   // An OpenAI-shaped client's ask arrives via the captured intent instead.
   const display = typeof body.thinking?.display === "string" ? body.thinking.display : intent?.display;
   stripAll(body);
-  applyFormat(fmt, body, cfg, caps, supportedLevels, display, cleanModel, isOpenAICompatibleNode(provider));
+  applyFormat(fmt, body, clampLevel(cfg, supportedLevels), caps, supportedLevels, display, cleanModel, isOpenAICompatibleNode(provider));
   return body;
+}
+
+const LEVEL_SCALE = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+// A requested level above the model's range becomes its top level: a combo sends
+// one effort to members with different ranges (xhigh on a none..high model -> high).
+// Levels inside the range are left to the format's own mapping.
+function clampLevel(cfg, supportedLevels) {
+  if (cfg?.mode !== "level" || !Array.isArray(supportedLevels)) return cfg;
+  const rank = LEVEL_SCALE.indexOf(cfg.level);
+  const ranks = supportedLevels.map((l) => LEVEL_SCALE.indexOf(l)).filter((r) => r >= 0);
+  if (rank < 0 || ranks.length === 0) return cfg;
+  const top = Math.max(...ranks);
+  // Only the top end: below-range levels carry meaning some formats keep (low effort
+  // with thinking off), so their own mapping handles them.
+  return rank > top ? { ...cfg, level: LEVEL_SCALE[top] } : cfg;
 }

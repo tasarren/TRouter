@@ -14,10 +14,9 @@ const CACHE_CONTROL_5M = { type: "ephemeral" };
 const CACHE_CONTROL_1H = { type: "ephemeral", ttl: "1h" };
 
 // TTL of the conversation breakpoints (last assistant turn, final tool results).
-// System and tools always use 1h. Set from the "claudeCacheTtl" setting per request.
-let messageCacheControl = CACHE_CONTROL_5M;
-export function setClaudeMessageCacheTtl(ttl) {
-  messageCacheControl = ttl === "1h" ? CACHE_CONTROL_1H : CACHE_CONTROL_5M;
+// System and tools always use 1h. Passed per request ("claudeCacheTtl" setting or combo member).
+function messageCacheControl(ttl) {
+  return ttl === "1h" ? CACHE_CONTROL_1H : CACHE_CONTROL_5M;
 }
 
 // Anthropic rejects a tool carrying BOTH defer_loading:true and cache_control
@@ -367,13 +366,13 @@ export function ensureTrailingUserTurn(messages, originalLastRole) {
 
 // Put a conversation breakpoint on the last cache-eligible block of a message.
 // thinking/redacted_thinking blocks do not accept cache_control.
-function markLastCacheableBlock(msg) {
+function markLastCacheableBlock(msg, cacheControl = CACHE_CONTROL_5M) {
   if (!Array.isArray(msg?.content)) return false;
   for (let i = msg.content.length - 1; i >= 0; i--) {
     const block = msg.content[i];
     if (typeof block !== "object" || block === null) continue;
     if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) continue;
-    block.cache_control = { ...messageCacheControl };
+    block.cache_control = { ...cacheControl };
     return true;
   }
   return false;
@@ -384,14 +383,14 @@ function markLastCacheableBlock(msg) {
 // full input price, and the next request (which appends to them) writes them
 // into the cache. When the 4-marker budget has room, a 5m breakpoint on that
 // final user turn caches them now, and the next request reads them.
-function markFinalToolResults(body) {
+function markFinalToolResults(body, cacheControl) {
   const messages = body?.messages;
   const last = Array.isArray(messages) ? messages[messages.length - 1] : null;
   if (last?.role !== ROLE.USER || !Array.isArray(last.content)) return false;
   if (!last.content.some((block) => block?.type === CLAUDE_BLOCK.TOOL_RESULT)) return false;
   if (last.content.some((block) => block?.cache_control)) return false;
   if (countCacheControlBlocks(body) >= 4) return false;
-  return markLastCacheableBlock(last);
+  return markLastCacheableBlock(last, cacheControl);
 }
 
 // Re-anchor cache breakpoints on a Claude passthrough body (same policy as
@@ -399,7 +398,8 @@ function markFinalToolResults(body) {
 // The client's own markers point at pre-normalization offsets, so they are dropped.
 // Must run LAST, after every step that can reshape system/tools/messages
 // (normalize, tool dedupe, token savers) — otherwise the anchor drifts off the tail.
-export function anchorClaudeCache(body) {
+export function anchorClaudeCache(body, cacheTtl = null) {
+  const cacheControl = messageCacheControl(cacheTtl);
   if (!body || typeof body !== "object") return body;
   if (Array.isArray(body.messages)) {
     for (const msg of body.messages) normalizeMessageContent(msg);
@@ -453,19 +453,19 @@ export function anchorClaudeCache(body) {
       // Prefer the last assistant turn: it ends a completed exchange, so the
       // prefix up to it stays byte-stable across the following requests.
       if (anchored || msg.role !== ROLE.ASSISTANT) continue;
-      anchored = markLastCacheableBlock(msg);
+      anchored = markLastCacheableBlock(msg, cacheControl);
     }
 
     // First turn of a conversation has no assistant yet — anchor the final
     // message instead, so the opening prompt is cached rather than paid twice.
     if (!anchored) {
       for (let i = body.messages.length - 1; i >= 0 && !anchored; i--) {
-        anchored = markLastCacheableBlock(body.messages[i]);
+        anchored = markLastCacheableBlock(body.messages[i], cacheControl);
       }
     }
 
     // ...and a tool loop's final tool results, so the next step reads them.
-    markFinalToolResults(body);
+    markFinalToolResults(body, cacheControl);
   }
 
   return body;
@@ -499,7 +499,8 @@ export function hoistToolResultImages(body) {
   return touched ? { ...body, messages } : body;
 }
 
-export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null, profile = null) {
+export function prepareClaudeRequest(body, provider = null, apiKey = null, connectionId = null, rawHeaders = null, sessionId = null, profile = null, cacheTtl = null) {
+  const cacheControl = messageCacheControl(cacheTtl);
   // quirk: MiniMax's Claude-compatible endpoint rejects Anthropic's output_config (400 invalid params)
   if (PROVIDERS[provider]?.quirks?.dropOutputConfig) {
     delete body.output_config;
@@ -624,7 +625,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
           for (let j = msg.content.length - 1; j >= 0; j--) {
             const block = msg.content[j];
             if (block.type !== CLAUDE_BLOCK.THINKING && block.type !== CLAUDE_BLOCK.REDACTED_THINKING) {
-              block.cache_control = { ...messageCacheControl };
+              block.cache_control = { ...cacheControl };
               break;
             }
           }
@@ -743,7 +744,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   }
 
   // A tool loop's final tool results: cached now, so the next step reads them.
-  markFinalToolResults(body);
+  markFinalToolResults(body, cacheControl);
 
   // Apply cloaking for OAuth tokens (billing header + fake user ID)
   // session_id in user_id must match X-Claude-Code-Session-Id for fingerprint consistency

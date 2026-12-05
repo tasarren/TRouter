@@ -2,6 +2,7 @@
 // gate runs before any credential lookup, and a restricted key calling an allowed
 // combo keeps combo failover (real combo.js).
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { resetFallbackSticky } from "../../open-sse/services/combo.js";
 
 const fx = vi.hoisted(() => ({
   combos: [
@@ -75,6 +76,7 @@ const post = (path, body, k, extra = {}) => new Request(`http://localhost${path}
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetFallbackSticky(); // a combo fallback in one case must not steer the next case
   fx.keys = {
     "sk-open": { id: "o", name: "open", isActive: true, access: { restricted: false, allow: [] } },
     "sk-combo": { id: "c", name: "combo", isActive: true, access: { restricted: true, allow: ["Main"] } },

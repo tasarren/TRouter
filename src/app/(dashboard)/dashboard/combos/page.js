@@ -342,12 +342,11 @@ export default function CombosPage() {
     try {
       const updated = { ...comboStrategies };
       const next = { ...(updated[comboName] || {}), ...patch };
-      // Prune to keep settings clean: default fallback with no extras = no entry.
-      if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
-        delete updated[comboName];
-      } else {
-        updated[comboName] = next;
-      }
+      // Prune to keep settings clean: default fallback is no key; no keys = no entry.
+      // Other keys (memberCacheTtl, smart router options) survive a reset to fallback.
+      if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") delete next.fallbackStrategy;
+      if (Object.keys(next).length === 0) delete updated[comboName];
+      else updated[comboName] = next;
 
       await persistComboStrategies(updated);
     } catch (error) {
@@ -362,7 +361,9 @@ export default function CombosPage() {
       const updated = { ...comboStrategies };
       for (const combo of selectedCombos) {
         if (!strategy || strategy === "fallback") {
-          delete updated[combo.name];
+          const { fallbackStrategy, ...rest } = updated[combo.name] || {};
+          if (Object.keys(rest).length === 0) delete updated[combo.name];
+          else updated[combo.name] = rest;
         } else {
           updated[combo.name] = {
             ...(updated[combo.name] || {}),

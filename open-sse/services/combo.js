@@ -229,6 +229,24 @@ function rotateModelsFromIndex(models, currentIndex) {
  * @param {number|string} [stickyLimit=1] - Requests per combo model before switching
  * @returns {string[]} Rotated models array
  */
+// Session stickiness after fallback: once a later member serves because earlier
+// members failed, the session stays on it until the failed members' cooldown ends.
+// Flip-flopping between members would make every switch a cold prompt cache.
+const FALLBACK_STICKY_FLOOR_MS = 60_000;
+const FALLBACK_STICKY_MAX = 5000;
+const fallbackSticky = new Map(); // `${comboName}:${fallbackKey}` -> { model, until }
+
+export function resetFallbackSticky() {
+  fallbackSticky.clear();
+}
+
+function retryAfterMs(result, bodyRetryAfter) {
+  const header = Number(result.headers?.get?.("retry-after"));
+  const fromHeader = Number.isFinite(header) && header > 0 ? header * 1000 : 0;
+  const fromBody = bodyRetryAfter ? new Date(bodyRetryAfter).getTime() - Date.now() : 0;
+  return Math.max(fromHeader, Number.isFinite(fromBody) ? fromBody : 0);
+}
+
 export function getRotatedModels(models, comboName, strategy, stickyLimit = 1) {
   if (!models || models.length <= 1 || strategy !== "round-robin") {
     return models;
@@ -366,6 +384,7 @@ export async function handleComboChat({
   sessionSticky = true,
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
+  fallbackKey = null,
 }) {
   let rotatedModels = models;
   let activeStickyModel = null;
@@ -452,6 +471,28 @@ export async function handleComboChat({
     rotatedModels = getRotatedModels(models, comboName, comboStrategy, comboStickyLimit);
   }
 
+  const stickyKey = comboStrategy === "fallback" && fallbackKey ? `${comboName}:${fallbackKey}` : null;
+  const sticky = stickyKey ? fallbackSticky.get(stickyKey) : null;
+  if (sticky && sticky.until > Date.now() && rotatedModels.includes(sticky.model)) {
+    rotatedModels = [sticky.model, ...rotatedModels.filter((m) => m !== sticky.model)];
+  } else if (sticky) {
+    fallbackSticky.delete(stickyKey);
+  }
+  // Latest time a member that failed in this request may serve again.
+  let failedUntil = 0;
+  const served = (modelStr, response, note = "") => {
+    log.info("COMBO", `${comboName} -> ${modelStr}${note}`);
+    if (!stickyKey) return response;
+    if (modelStr === models[0]) {
+      fallbackSticky.delete(stickyKey);
+    } else if (failedUntil > 0) {
+      fallbackSticky.delete(stickyKey);
+      if (fallbackSticky.size >= FALLBACK_STICKY_MAX) fallbackSticky.delete(fallbackSticky.keys().next().value);
+      fallbackSticky.set(stickyKey, { model: modelStr, until: Math.max(failedUntil, Date.now() + FALLBACK_STICKY_FLOOR_MS) });
+    }
+    return response;
+  };
+
   // Auto-switch: float models that satisfy the request's required capabilities to the front.
   if (autoSwitch) {
     const required = detectRequiredCapabilities(body);
@@ -520,13 +561,11 @@ export async function handleComboChat({
             }
           }
 
-          log.info("COMBO", `Model ${modelStr} succeeded`);
-          return result;
+          return served(modelStr, result);
         }
 
         if (peeked.outcome === "content") {
-          log.info("COMBO", `Model ${modelStr} succeeded${peeked.timedOut ? " (peek deadline; committed)" : ""}`);
-          return peeked.response;
+          return served(modelStr, peeked.response, peeked.timedOut ? " (peek deadline; committed)" : "");
         }
 
         // Empty generation. Fall through to the next candidate unless this is a legitimately
@@ -619,6 +658,7 @@ export async function handleComboChat({
       }
 
       // Fallback to next model
+      failedUntil = Math.max(failedUntil, Date.now() + Math.max(cooldownMs || 0, retryAfterMs(result, retryAfter)));
       lastError = errorText || String(result.status);
       if (!lastStatus) lastStatus = result.status;
       log.warn("COMBO", `Model ${modelStr} failed, trying next`, { status: result.status });
@@ -627,6 +667,7 @@ export async function handleComboChat({
       if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
         clearStickyComboSession(comboName, sessionId);
       }
+      failedUntil = Math.max(failedUntil, Date.now());
       lastError = error.message || String(error);
       if (!lastStatus) lastStatus = 500;
       log.warn("COMBO", `Model ${modelStr} threw error, trying next`, { error: lastError });

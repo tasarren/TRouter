@@ -55,6 +55,8 @@ const ALIAS_TO_PROVIDER_ID = {
   ...ALIAS_TO_ID,
 };
 
+const COMBO_INTERSECT_KEYS = ["vision", "pdf", "audioInput", "videoInput", "imageOutput", "audioOutput", "search", "tools"];
+
 function comboSeatCapabilities(seat) {
   const slash = seat.indexOf("/");
   if (slash <= 0) return null;
@@ -445,7 +447,24 @@ export async function buildModelsList(kindFilter, options = {}) {
       entry.kind = combo.kind;
     } else {
       const comboCaps = aggregateComboCapabilities(combo.models, comboByName, comboSeatCapabilities);
-      if (comboCaps) entry.capabilities = comboCaps;
+      if (comboCaps) {
+        // A client must not send an image to a combo whose fallback member cannot read
+        // it: modalities are the intersection here (the shared aggregate is a union,
+        // used by the dashboard to show what any member offers).
+        const seatCaps = combo.models.map((seat) => seat.includes("/")
+          ? comboSeatCapabilities(seat)
+          : aggregateComboCapabilities(comboByName[seat], comboByName, comboSeatCapabilities));
+        for (const key of COMBO_INTERSECT_KEYS) comboCaps[key] = seatCaps.every((c) => c?.[key] === true);
+        entry.capabilities = comboCaps;
+      }
+      // Effort levels follow the first member; other members clamp to their nearest level.
+      const firstSeat = combo.models[0];
+      if (typeof firstSeat === "string" && firstSeat.includes("/")) {
+        const slash = firstSeat.indexOf("/");
+        const alias = firstSeat.slice(0, slash);
+        const thinkingLevels = getThinkingLevels(ALIAS_TO_PROVIDER_ID[alias] || alias, firstSeat.slice(slash + 1));
+        if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) entry.thinking_levels = thinkingLevels;
+      }
       // Any seat can serve the request, so the only window a combo can promise is
       // its smallest. Combo entries were the only models on this endpoint that
       // published no limits at all, which leaves a client to guess from the name —

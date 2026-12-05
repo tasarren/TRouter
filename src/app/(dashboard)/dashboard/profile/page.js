@@ -1484,7 +1484,7 @@ export default function ProfilePage() {
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Combo Round Robin</p>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  Cycle through providers in combos instead of always starting with first
+                  Cycle through providers in search, fetch, image and TTS combos. Chat combos use the strategy set on each combo (default: fallback).
                 </p>
               </div>
               <Toggle
