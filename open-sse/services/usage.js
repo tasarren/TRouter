@@ -8,6 +8,10 @@ import { getClaudeUsage, consumeClaudeResetGrant } from "./usage/claude.js";
 import { getCodexUsage, consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits } from "./usage/codex.js";
 import { getNanUsage } from "./usage/nan.js";
 
+// Re-exported for codexQuotaRecovery, which probes the live usage endpoint
+// before trusting a persisted model lock.
+export { getCodexUsage };
+
 export { consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits, consumeClaudeResetGrant };
 import { getKiroUsage } from "./usage/kiro.js";
 import { getMiniMaxUsage } from "./usage/minimax.js";
