@@ -33,6 +33,28 @@ export function routesModel(connection, ...models) {
   });
 }
 
+// Session affinity: one conversation stays on one account, so its upstream prompt cache
+// (per account on Anthropic/OpenAI) stays warm. In memory; a restart only costs one cache miss.
+const AFFINITY_TTL_MS = 60 * 60 * 1000;
+const AFFINITY_MAX = 5000;
+const sessionAffinity = new Map();
+
+function getAffinity(key) {
+  const entry = sessionAffinity.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.lastUsed > AFFINITY_TTL_MS) {
+    sessionAffinity.delete(key);
+    return null;
+  }
+  return entry.connectionId;
+}
+
+function setAffinity(key, connectionId) {
+  sessionAffinity.delete(key);
+  if (sessionAffinity.size >= AFFINITY_MAX) sessionAffinity.delete(sessionAffinity.keys().next().value);
+  sessionAffinity.set(key, { connectionId, lastUsed: Date.now() });
+}
+
 /**
  * Get provider credentials from localDb
  * Filters out unavailable accounts and returns the selected account based on strategy
@@ -169,6 +191,13 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         log.info("AUTH", `${provider} | pinned to ${connection.id?.slice(0, 8)} (${connection.name || connection.email || "unnamed"})`);
       }
     }
+    // Only round-robin rotates; fill-first already keeps a conversation on the top account.
+    const affinityKey = options?.sessionKey && strategy === "round-robin" ? `${providerId}:${options.sessionKey}` : null;
+    if (!connection && affinityKey) {
+      const affinityId = getAffinity(affinityKey);
+      connection = affinityId ? availableConnections.find((c) => c.id === affinityId) : null;
+      if (connection) log.debug("AUTH", `${provider} | session affinity → ${connection.id?.slice(0, 8)}`);
+    }
     if (connection) {
       // skip strategy
     } else if (strategy === "round-robin") {
@@ -215,6 +244,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       connection = availableConnections[0];
     }
 
+    if (affinityKey) setAffinity(affinityKey, connection.id);
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
 
     return {

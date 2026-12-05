@@ -220,6 +220,27 @@ export function resolveSessionIdentity({ headers, body, connectionId, workspaceI
     return { sessionId: deriveSessionId(connectionId), ephemeral: false };
 }
 
+function textOf(content) {
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return content.map((c) => c?.text || "").join("");
+    return "";
+}
+
+/**
+ * Stable per-conversation key for account affinity: the client session id if sent,
+ * else a hash of model + first system + first user text. Null when neither exists.
+ */
+export function sessionAffinityKey(headers, body, model) {
+    const client = extractClientSessionId(headers, body);
+    if (client) return `s:${client}`;
+    const items = requestMessages(body);
+    const system = textOf(body?.system) || textOf(body?.instructions)
+        || textOf(items.find((m) => m?.role === "system" || m?.role === "developer")?.content);
+    const user = textOf(items.find((m) => m?.role === "user")?.content);
+    if (!user) return null;
+    return `h:${crypto.createHash("sha256").update(`${model}\n${system}\n${user}`).digest("hex").slice(0, 24)}`;
+}
+
 export function resolveSessionId(opts = {}) {
     return resolveSessionIdentity(opts).sessionId;
 }
