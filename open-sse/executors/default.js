@@ -7,6 +7,7 @@ import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/a
 import { buildClineHeaders } from "../shared/clineAuth.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
+import { sanitizeClaudeRequestParams } from "../utils/claudeRequestRules.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
@@ -127,7 +128,9 @@ export class DefaultExecutor extends BaseExecutor {
       stripUnsupportedParams(this.provider, model, transformed);
     }
 
-    return injectReasoningContent({ provider: this.provider, model, body: transformed });
+    const finalBody = injectReasoningContent({ provider: this.provider, model, body: transformed });
+    // Only first-party Claude: drop the parameter combinations Anthropic answers with 400.
+    return this.provider === "claude" ? sanitizeClaudeRequestParams(finalBody, this.provider) : finalBody;
   }
 
   applyNousAttribution(model, body, stream, credentials) {
