@@ -194,7 +194,7 @@ export function SeriesChart({ data, view, height = 220, syncId, onZoom }) {
             {visible.map((s) => {
               const common = { dataKey: s.key, name: s.label, isAnimationActive: false };
               if (view.type === "bar") return <Bar key={s.key} {...common} stackId={view.stacked ? "s" : undefined} fill={s.color} maxBarSize={24} />;
-              if (view.type === "line") return <Line key={s.key} {...common} type="monotone" stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} connectNulls />;
+              if (view.type === "line") return <Line key={s.key} {...common} type="monotone" stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} />;
               return <Area key={s.key} {...common} type="monotone" stackId={view.stacked ? "s" : undefined} stroke={s.color} strokeWidth={1.5} fill={s.color} fillOpacity={0.25} dot={false} activeDot={{ r: 3 }} />;
             })}
             {drag && drag.a !== drag.b && <ReferenceArea x1={drag.a} x2={drag.b} strokeOpacity={0.3} fill="var(--color-primary, #6366f1)" fillOpacity={0.15} />}
