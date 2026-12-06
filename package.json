@@ -1,7 +1,7 @@
 {
   "name": "9router-app",
-  "version": "0.5.116",
-  "description": "9Router web dashboard",
+  "version": "0.1.0",
+  "description": "TRouter web dashboard",
   "private": true,
   "engines": {
     "node": ">=20.18.1"

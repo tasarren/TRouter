@@ -1,3 +1,76 @@
+# v0.1.0 (2026-12-06) — TRouter
+
+TRouter 0.1.0 is the first release of our fork of [9Router](https://github.com/decolua/9router), based on 9Router 0.5.119. TRouter uses its own version numbers from this release onward.
+
+## What is different from 9Router
+
+### NaN provider
+
+- Connect a NaN API key for chat models such as `deepseek-v4-flash`, `mimo-v2.5`, `qwen3.8-flash` and `glm5.3-flash`.
+- See the shared credit pool and per-model spending in the quota tracker. TRouter respects per-key model restrictions.
+- Use `qwen3-embedding`, `rerank`, `whisper` for speech-to-text, and `kokoro` for text-to-speech.
+- Generate images with `flux-2-klein` or `qwen-image-2.1`, and edit images with `flux-2-klein`.
+- Streamed usage now keeps NaN's final usage data, including cached tokens, instead of relying on estimates.
+
+### Combos
+
+- Choose a fallback strategy per chat combo. The default tries members in order when an earlier member fails or hits a quota limit; the global `comboStrategy` no longer controls chat combos.
+- After fallback, a conversation stays on the serving member during the cooldown, helping its prompt cache stay warm.
+- Set a `5m` or `1h` prompt-cache TTL per Claude combo member in the editor. Members without a selection use the global `claudeCacheTtl`.
+- Use `[1m]` members in combos. TRouter removes the marker before sending the model name upstream and enables the 1M context beta for Claude.
+- Reasoning effort above a member's supported range is reduced to that member's maximum.
+- `/v1/models` reports combo context and output limits and the first member's thinking levels. It reports the union of member modalities, so a text-only fallback no longer hides vision from clients.
+
+### Accounts and quotas
+
+- Round-robin keeps a conversation on one account while it remains available, reducing prompt-cache misses.
+- **Reset first** ranks accounts by a quota waste score, favoring unused quota that will expire sooner. It skips exhausted windows and avoids switching for small score differences.
+- Claude and Codex response headers update live quota snapshots. Usage API reads also refresh quota information.
+- The quota tracker's expiring-first sort uses the same waste score as **Reset first**.
+- Mark accounts as quota-only, block models per account, and re-authenticate OAuth connections without replacing their settings.
+
+### Claude requests and model catalogs
+
+- Edit request profiles at provider and account level for upstream headers, Anthropic beta flags and Claude body identity. Account settings can override provider settings.
+- Claude request rules remove parameter combinations that can cause HTTP 400 errors and use the actual quota reset window for account locks.
+- Live Claude, Codex, NaN, OpenCode Go and Antigravity catalogs update model information. The dashboard shows context and output limits and offers a catalog refresh.
+- Claude cache usage no longer counts translated stream cache tokens twice. Cost calculations account for one-hour cache writes.
+
+### Usage analytics
+
+- Charts separate uncached input, cache reads, cache writes and output tokens. Recent requests show cache reads and writes.
+- View cache hit percentage, failed requests, cost, and p50/p95/p99 latency and time to first token (TTFT).
+- Select custom date ranges and use buckets as small as one second in **Usage → Details**.
+- Filter by provider, account, model and status, inspect breakdowns, and zoom into a selected range.
+- Line charts show gaps during idle periods instead of connecting across missing data.
+
+### Headers and token savers
+
+- Chat responses use `x-trouter-model`, `x-trouter-cache-ttl`, `x-trouter-account`, `x-trouter-quota` and `x-trouter-upstream-request-id` when the corresponding data is available. The old `x-9router-*` response headers remain as aliases for now.
+- Send `x-trouter-token-saver: off` to disable token savers for one request. The old `x-9router-token-saver` input remains supported for now.
+- RTK preserves file-reader results and full pytest and Go test failure output. It disables several filters that could discard useful content.
+
+### Setup and branding
+
+- The Docker Compose quick start builds TRouter from source. [DOCKER.md](./DOCKER.md) covers setup, updates, backups and HTTPS.
+- The dashboard uses the TRouter name and icons. The README is available in English and Spanish; other README translations were removed.
+
+## Upgrading from 9Router
+
+1. Keep your existing database and data volume. TRouter uses the same database; startup migrations add usage columns and create a backup before schema changes. Protect the volume and backups because they contain credentials.
+2. If you use Docker Compose, update the service name to `trouter`. The new file uses `trouter-data`; configure it to use your existing volume name if you want to keep that data.
+3. Build from source with `docker compose up -d --build`. There is no published TRouter image yet. Set `INITIAL_PASSWORD`, `JWT_SECRET`, `API_KEY_SECRET` and `MACHINE_ID_SALT` before exposing the service, and enable **Require API key**.
+4. Update clients to use `x-trouter-*` headers. The matching `x-9router-*` aliases still work for now.
+
+## Known limits
+
+- Latency, TTFT and failure data are available only for requests recorded after the upgrade. Existing token data is backfilled where available.
+- Request details retain only recent records.
+- Fallback and round-robin conversation affinity are stored in memory and do not survive a restart.
+- The old `x-9router-*` response aliases are temporary and will be removed after dependent clients switch.
+
+Full commit list: `git log upstream/master..v0.1.0`
+
 # v0.5.119 (2026-11-11)
 
 ## Features
