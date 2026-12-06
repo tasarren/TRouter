@@ -136,6 +136,7 @@ export async function handleChat(request, clientRawRequest = null) {
 
   return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, {
     requestedModel: contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null,
+    servedAs: contextMarker ? `${modelStr}[${contextMarker}]` : null,
   });
 }
 
@@ -198,7 +199,7 @@ async function handleCombo({ body, comboName, comboModels, settings, keyAccess, 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, { requestedModel = null, cacheTtl = null } = {}) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, { requestedModel = null, cacheTtl = null, servedAs = null } = {}) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -336,7 +337,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
     });
 
-    if (result.success) return withServedHeaders(result.response, modelStr, getTargetFormat(provider, refreshedCredentials) === "claude" ? refreshedCredentials.claudeCacheTtl : null, refreshedCredentials);
+    if (result.success) return withServedHeaders(result.response, servedAs || modelStr, getTargetFormat(provider, refreshedCredentials) === "claude" ? refreshedCredentials.claudeCacheTtl : null, refreshedCredentials);
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling

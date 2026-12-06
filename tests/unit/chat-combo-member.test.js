@@ -93,6 +93,12 @@ describe("chat combo members", () => {
     expect(r.headers.get("x-trouter-cache-ttl")).toBe("300");
   });
 
+  it("keeps the [1m] suffix of a direct request in x-trouter-model", async () => {
+    const r = await chat("cc/claude-opus-5-5[1m]");
+    expect(mocks.handleChatCore.mock.calls[0][0].modelInfo.model).toBe("claude-opus-5-5");
+    expect(r.headers.get("x-trouter-model")).toBe("cc/claude-opus-5-5[1m]");
+  });
+
   it("adds the serving account, its live quota and the upstream request id", async () => {
     const reset5h = Math.floor(Date.now() / 1000) + 3600;
     const reset7d = reset5h + 86400;
