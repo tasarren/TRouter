@@ -1,29 +1,25 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
-import { GITHUB_CONFIG } from "@/shared/constants/config";
+
+// Static: the old 9router.com/api/donate feed points at the upstream author's accounts.
+const DONATE = {
+  title: "Support TRouter",
+  message: "If TRouter saves you time or tokens, a coffee keeps it going. Thank you! ❤️",
+  channels: [
+    { id: "kofi", label: "Ko-fi", description: "Buy me a coffee", icon: "local_cafe", color: "#FF5E5B", url: "https://ko-fi.com/tasarren" },
+    { id: "sponsors", label: "GitHub Sponsors", description: "Monthly or one-time", icon: "favorite", color: "#EA4AAA", url: "https://github.com/sponsors/tasarren" },
+    { id: "x", label: "X", description: "Follow @tasarren for updates", icon: "alternate_email", color: "#71767B", url: "https://x.com/tasarren" },
+  ],
+};
 
 export default function DonateModal({ isOpen, onClose }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const data = DONATE;
+  const loading = false;
+  const error = "";
   const modalRef = useRef(null);
-
-  useEffect(() => {
-    if (!isOpen || data) return;
-    setLoading(true);
-    setError("");
-    fetch(GITHUB_CONFIG.donateUrl, { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => setData(json))
-      .catch((err) => setError(err.message || "Failed to load"))
-      .finally(() => setLoading(false));
-  }, [isOpen, data]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -47,7 +43,7 @@ export default function DonateModal({ isOpen, onClose }) {
         <div className="flex items-center justify-between p-3 border-b border-black/5 dark:border-white/5">
           <h2 className="text-lg font-semibold text-text-main flex items-center gap-2">
             <span className="material-symbols-outlined text-pink-500">volunteer_activism</span>
-            {data?.title || "Support 9Router"}
+            {data?.title || "Support TRouter"}
           </h2>
           <button
             onClick={onClose}
