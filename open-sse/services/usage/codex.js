@@ -46,6 +46,8 @@ function formatCodexWindow(window) {
     total: 100,
     remaining: Math.max(0, 100 - used),
     resetAt: parseResetTime(window?.reset_at ?? window?.resets_at ?? window?.resetAt ?? null),
+    // prolite puts the 7d window in "primary": routing names windows by length, not slot.
+    windowSeconds: toFiniteNumber(window?.limit_window_seconds, 0) || null,
     unlimited: false,
   };
 }

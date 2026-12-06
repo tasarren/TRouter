@@ -5,6 +5,8 @@ import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
+import { warmQuotaSnapshots } from "./quotaRefresh.js";
+import { pickResetFirst, quotaScore } from "open-sse/services/quotaSnapshot.js";
 import * as log from "../utils/logger.js";
 
 // Mutex to prevent race conditions during account selection
@@ -205,15 +207,28 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         log.info("AUTH", `${provider} | pinned to ${connection.id?.slice(0, 8)} (${connection.name || connection.email || "unnamed"})`);
       }
     }
-    // Only round-robin rotates; fill-first already keeps a conversation on the top account.
-    const affinityKey = options?.sessionKey && strategy === "round-robin" ? `${providerId}:${options.sessionKey}` : null;
+    // Only rotating strategies need affinity; fill-first already keeps a conversation on the top account.
+    const rotating = strategy === "round-robin" || strategy === "reset-first";
+    const affinityKey = options?.sessionKey && rotating ? `${providerId}:${options.sessionKey}` : null;
+    if (strategy === "reset-first") warmQuotaSnapshots(connections);
     if (!connection && affinityKey) {
       const affinityId = getAffinity(affinityKey);
       connection = affinityId ? availableConnections.find((c) => c.id === affinityId) : null;
+      // reset-first leaves a session's account once its quota is spent.
+      if (connection && strategy === "reset-first" && quotaScore(connection.id).exhausted) connection = null;
       if (connection) log.debug("AUTH", `${provider} | session affinity → ${connection.id?.slice(0, 8)}`);
     }
     if (connection) {
       // skip strategy
+    } else if (strategy === "reset-first") {
+      const current = [...availableConnections].filter((c) => c.lastUsedAt)
+        .sort((a, b) => new Date(b.lastUsedAt) - new Date(a.lastUsedAt))[0];
+      const pick = pickResetFirst(availableConnections, current?.id);
+      connection = pick.c;
+      if (connection.id !== current?.id) {
+        log.info("QUOTA", `${provider} -> ${connection.name || connection.id?.slice(0, 8)} (${pick.label}${pick.score !== null ? `, score ${pick.score.toFixed(3)}` : ""})`);
+        await updateProviderConnection(connection.id, { lastUsedAt: new Date().toISOString() });
+      }
     } else if (strategy === "round-robin") {
       const stickyLimit = providerOverride.stickyRoundRobinLimit || settings.stickyRoundRobinLimit || 3;
 

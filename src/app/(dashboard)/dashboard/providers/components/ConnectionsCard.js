@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/connectionStatus";
 import PropTypes from "prop-types";
-import { Card, Badge, Button, Modal, Select, Toggle, EditConnectionModal, ConfirmModal } from "@/shared/components";
+import { Card, Badge, Button, Modal, Select, Toggle, EditConnectionModal, ConfirmModal, SegmentedControl } from "@/shared/components";
+import { ACCOUNT_STRATEGIES } from "@/shared/constants/accountStrategies";
 import WebLoginButton from "./WebLoginButton";
 import { usePrivate } from "@/store/privacyStore";
 
@@ -407,14 +408,16 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
           <h2 className="text-lg font-semibold">Connections</h2>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-text-muted font-medium">Round Robin</span>
-            <Toggle
-              checked={providerStrategy === "round-robin"}
-              onChange={(enabled) => {
-                const strategy = enabled ? "round-robin" : null;
+            <span className="text-xs text-text-muted font-medium">Accounts</span>
+            <SegmentedControl
+              size="sm"
+              options={[{ value: "", label: "Default", title: "Use the global strategy (Profile → Routing)" }, ...ACCOUNT_STRATEGIES]}
+              value={providerStrategy || ""}
+              onChange={(value) => {
+                const strategy = value || null;
                 setProviderStrategy(strategy);
-                if (enabled && !providerStickyLimit) setProviderStickyLimit("1");
-                saveStrategy(strategy, enabled ? (providerStickyLimit || "1") : providerStickyLimit);
+                if (strategy === "round-robin" && !providerStickyLimit) setProviderStickyLimit("1");
+                saveStrategy(strategy, providerStickyLimit || "1");
               }}
             />
             {providerStrategy === "round-robin" && (

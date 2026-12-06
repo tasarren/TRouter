@@ -47,16 +47,95 @@ function parseCodex(headers) {
 
 const PARSERS = { claude: parseClaude, codex: parseCodex };
 
+// Usage-API quota rows (dashboard tracker shape: used 0..100, resetAt ISO) -> window key.
+// Codex names rows by slot, so its key comes from windowSeconds (prolite: "session" is 7d).
+function usageWindowKey(provider, name, quota) {
+  if (provider === "codex") {
+    if (name !== "session" && name !== "weekly") return null;
+    return quota.windowSeconds ? windowKey(quota.windowSeconds / 60) : name === "session" ? "5h" : "7d";
+  }
+  switch (`${provider}:${name}`) {
+    case "claude:session (5h)": case "opencode-go:Rolling": return "5h";
+    case "claude:weekly (7d)": case "opencode-go:Weekly": return "7d";
+    case "opencode-go:Monthly": return "30d";
+    default: return null;
+  }
+}
+
+function store(provider, connectionId, windows) {
+  if (!Object.keys(windows).length) return;
+  const prev = snapshots.get(connectionId);
+  if (snapshots.size >= MAX_ENTRIES && !prev) snapshots.delete(snapshots.keys().next().value);
+  snapshots.set(connectionId, { provider, windows: { ...prev?.windows, ...windows }, at: Date.now() });
+}
+
 /** Record quota headers from an upstream response (success or error). Never throws. */
 export function recordQuotaHeaders(provider, connectionId, headers) {
   try {
     const parse = PARSERS[provider];
     if (!parse || !connectionId || typeof headers?.get !== "function") return;
-    const windows = parse(headers);
-    if (!Object.keys(windows).length) return;
-    if (snapshots.size >= MAX_ENTRIES && !snapshots.has(connectionId)) snapshots.delete(snapshots.keys().next().value);
-    snapshots.set(connectionId, { provider, windows, at: Date.now() });
+    store(provider, connectionId, parse(headers));
   } catch { /* fail-open: quota data is advisory */ }
+}
+
+/** Record a usage-API result ({ quotas: { name: { used 0..100, resetAt } } }). Never throws. */
+export function recordQuotaUsage(provider, connectionId, usage) {
+  try {
+    if (!connectionId || !usage?.quotas) return;
+    const windows = {};
+    for (const [name, q] of Object.entries(usage.quotas)) {
+      const key = usageWindowKey(provider, name, q);
+      const used = Number(q?.used);
+      if (!key || !Number.isFinite(used)) continue;
+      const resetAt = q.resetAt ? Date.parse(q.resetAt) : NaN;
+      windows[key] = { used: Math.min(1, Math.max(0, used / 100)), resetAt: Number.isFinite(resetAt) ? resetAt : null };
+    }
+    store(provider, connectionId, windows);
+  } catch { /* fail-open */ }
+}
+
+// ── reset-first ranking ─────────────────────────────────────────────
+// Waste score = remaining fraction of the longest window / hours until it resets: quota that
+// resets soon and is still unused would be lost, so that account goes first.
+const EXHAUSTED = 0.99;
+const STALE_MS = 30 * 60 * 1000;
+const HYSTERESIS = 1.25;
+const WINDOW_ORDER = ["30d", "7d", "5h"];
+
+/** { exhausted, score|null, label } for one account; score null = no fresh data. */
+export function quotaScore(connectionId, now = Date.now()) {
+  const snap = getQuotaSnapshot(connectionId, now);
+  if (!snap || now - snap.at > STALE_MS) return { exhausted: false, score: null, label: "no data" };
+  const exhausted = Object.values(snap.windows).some((w) => w.used !== null && w.used >= EXHAUSTED);
+  const key = WINDOW_ORDER.find((k) => snap.windows[k]?.used !== null && snap.windows[k]?.used !== undefined && snap.windows[k]?.resetAt)
+    || Object.keys(snap.windows).find((k) => snap.windows[k].used !== null && snap.windows[k].resetAt);
+  if (!key) return { exhausted, score: null, label: "no reset" };
+  const w = snap.windows[key];
+  const hours = Math.max(1, (w.resetAt - now) / 3_600_000);
+  const left = 1 - w.used;
+  return {
+    exhausted,
+    score: exhausted ? 0 : left / hours,
+    label: `${key} ${Math.round(left * 100)}% left @${hours >= 48 ? `${(hours / 24).toFixed(1)}d` : `${Math.round(hours)}h`}`,
+  };
+}
+
+/**
+ * Pick an account for reset-first. Skips exhausted accounts (unless all are), keeps
+ * `currentId` unless another scores HYSTERESIS times higher (keeps the prompt cache warm),
+ * and puts accounts without data after known ones, in their given (priority) order.
+ */
+export function pickResetFirst(connections, currentId = null, now = Date.now()) {
+  const ranked = connections.map((c, i) => ({ c, i, ...quotaScore(c.id, now) }));
+  const usable = ranked.filter((r) => !r.exhausted);
+  const pool = usable.length ? usable : ranked;
+  pool.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.i - b.i);
+  const best = pool[0];
+  const current = pool.find((r) => r.c.id === currentId);
+  if (!current || current === best) return best;
+  if (best.score === null) return current; // nobody has data: stay
+  if (current.score === null) return best; // known beats unknown
+  return best.score >= current.score * HYSTERESIS ? best : current;
 }
 
 /** Latest windows for an account, without windows whose reset already passed. */
