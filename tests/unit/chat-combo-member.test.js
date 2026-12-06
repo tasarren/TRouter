@@ -1,5 +1,5 @@
 // Chat combos: per-combo strategy (the global round-robin is ignored), Claude "[1m]"
-// members, per-member cache TTL and the x-9router-* response headers.
+// members, per-member cache TTL and the x-trouter-* response headers.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { resetFallbackSticky } from "../../open-sse/services/combo.js";
 import { recordQuotaHeaders, getQuotaSnapshot, resetQuotaSnapshots } from "../../open-sse/services/quotaSnapshot.js";
@@ -71,8 +71,8 @@ describe("chat combo members", () => {
     expect(args.modelInfo.model).toBe("claude-opus-5-5");
     expect(args.clientRawRequest.headers["anthropic-beta"]).toBe("tools-2024,context-1m-2025-08-07");
     expect(args.credentials.claudeCacheTtl).toBe("1h");
-    expect(r.headers.get("x-9router-model")).toBe("cc/claude-opus-5-5[1m]");
-    expect(r.headers.get("x-9router-cache-ttl")).toBe("3600");
+    expect(r.headers.get("x-trouter-model")).toBe("cc/claude-opus-5-5[1m]");
+    expect(r.headers.get("x-trouter-cache-ttl")).toBe("3600");
   });
 
   it("strips Codex [1m] like a direct request and sends no cache TTL header for a non-Claude member", async () => {
@@ -83,14 +83,14 @@ describe("chat combo members", () => {
     const [, second] = mocks.handleChatCore.mock.calls.map(([a]) => a.modelInfo);
     expect(second).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
     expect(mocks.handleChatCore.mock.calls[1][0].clientRawRequest.headers["anthropic-beta"]).toBe("tools-2024");
-    expect(r.headers.get("x-9router-model")).toBe("cx/gpt-6.2-sol[1m]");
-    expect(r.headers.get("x-9router-cache-ttl")).toBeNull();
+    expect(r.headers.get("x-trouter-model")).toBe("cx/gpt-6.2-sol[1m]");
+    expect(r.headers.get("x-trouter-cache-ttl")).toBeNull();
   });
 
   it("uses the global claudeCacheTtl for a direct Claude request", async () => {
     const r = await chat("cc/claude-opus-5-5");
     expect(mocks.handleChatCore.mock.calls[0][0].credentials.claudeCacheTtl).toBe("5m");
-    expect(r.headers.get("x-9router-cache-ttl")).toBe("300");
+    expect(r.headers.get("x-trouter-cache-ttl")).toBe("300");
   });
 
   it("adds the serving account, its live quota and the upstream request id", async () => {
@@ -107,9 +107,10 @@ describe("chat combo members", () => {
       return ok();
     });
     const r = await chat("cc/claude-opus-5-5");
-    expect(r.headers.get("x-9router-account")).toBe("mock");
-    expect(r.headers.get("x-9router-quota")).toBe(`5h=0.82@${reset5h};7d=0.34@${reset7d}`);
-    expect(r.headers.get("x-9router-upstream-request-id")).toBe("req_123");
+    expect(r.headers.get("x-trouter-account")).toBe("mock");
+    expect(r.headers.get("x-trouter-quota")).toBe(`5h=0.82@${reset5h};7d=0.34@${reset7d}`);
+    expect(r.headers.get("x-trouter-upstream-request-id")).toBe("req_123");
+    expect(r.headers.get("x-9router-model")).toBe(r.headers.get("x-trouter-model")); // legacy duplicate
   });
 });
 

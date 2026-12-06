@@ -385,13 +385,15 @@ const CONTEXT_1M_BETA = "context-1m-2025-08-07";
 function withServedHeaders(response, modelStr, cacheTtl, credentials = null) {
   if (!response?.headers) return response;
   const headers = new Headers(response.headers);
-  headers.set("x-9router-model", modelStr);
-  if (cacheTtl !== null) headers.set("x-9router-cache-ttl", cacheTtl === "1h" ? "3600" : "300");
+  // ponytail: x-9router-* duplicates kept until DCP and the model resolver read x-trouter-*. Drop after.
+  const set = (name, value) => { headers.set(`x-trouter-${name}`, value); headers.set(`x-9router-${name}`, value); };
+  set("model", modelStr);
+  if (cacheTtl !== null) set("cache-ttl", cacheTtl === "1h" ? "3600" : "300");
   // Header values must be ByteStrings: skip account names with non-ASCII text rather than throw.
   const account = credentials?.connectionName;
-  if (account && /^[\x20-\x7e]+$/.test(account)) headers.set("x-9router-account", account);
+  if (account && /^[\x20-\x7e]+$/.test(account)) set("account", account);
   const quota = credentials?.connectionId ? formatQuotaHeader(credentials.connectionId) : null;
-  if (quota) headers.set("x-9router-quota", quota);
-  if (credentials?.upstreamRequestId) headers.set("x-9router-upstream-request-id", credentials.upstreamRequestId);
+  if (quota) set("quota", quota);
+  if (credentials?.upstreamRequestId) set("upstream-request-id", credentials.upstreamRequestId);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

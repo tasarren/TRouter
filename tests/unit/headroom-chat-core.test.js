@@ -377,7 +377,7 @@ describe("handleChatCore Headroom diagnostics", () => {
     );
   });
 
-  it("bypasses token savers when requested by the client", async () => {
+  it.each(["x-trouter-token-saver", "x-9router-token-saver"])("bypasses token savers when the client sends %s: off", async (saverHeader) => {
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const pxpipeTransform = vi.fn();
     const messages = [{ role: "user", content: "Write polished prose." }];
@@ -407,7 +407,7 @@ describe("handleChatCore Headroom diagnostics", () => {
         body: {},
         headers: {
           accept: "application/json",
-          "x-9router-token-saver": "off",
+          [saverHeader]: "off",
         },
       },
     });
