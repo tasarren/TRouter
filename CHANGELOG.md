@@ -46,7 +46,7 @@ TRouter 0.1.0 is the first release of our fork of [9Router](https://github.com/d
 
 ### Headers and token savers
 
-- Chat responses use `x-trouter-model`, `x-trouter-cache-ttl`, `x-trouter-account`, `x-trouter-quota` and `x-trouter-upstream-request-id` when the corresponding data is available. The old `x-9router-*` response headers remain as aliases for now.
+- Chat responses use `x-trouter-model`, `x-trouter-cache-ttl`, `x-trouter-account`, `x-trouter-quota` and `x-trouter-upstream-request-id` when the corresponding data is available. The old `x-9router-*` response headers are no longer sent.
 - Send `x-trouter-token-saver: off` to disable token savers for one request. The old `x-9router-token-saver` input remains supported for now.
 - RTK preserves file-reader results and full pytest and Go test failure output. It disables several filters that could discard useful content.
 
@@ -60,14 +60,13 @@ TRouter 0.1.0 is the first release of our fork of [9Router](https://github.com/d
 1. Keep your existing database and data volume. TRouter uses the same database; startup migrations add usage columns and create a backup before schema changes. Protect the volume and backups because they contain credentials.
 2. If you use Docker Compose, update the service name to `trouter`. The new file uses `trouter-data`; configure it to use your existing volume name if you want to keep that data.
 3. Build from source with `docker compose up -d --build`. There is no published TRouter image yet. Set `INITIAL_PASSWORD`, `JWT_SECRET`, `API_KEY_SECRET` and `MACHINE_ID_SALT` before exposing the service, and enable **Require API key**.
-4. Update clients to use `x-trouter-*` headers. The matching `x-9router-*` aliases still work for now.
+4. Update clients to read `x-trouter-*` response headers. TRouter no longer sends `x-9router-*` response headers.
 
 ## Known limits
 
 - Latency, TTFT and failure data are available only for requests recorded after the upgrade. Existing token data is backfilled where available.
 - Request details retain only recent records.
 - Fallback and round-robin conversation affinity are stored in memory and do not survive a restart.
-- The old `x-9router-*` response aliases are temporary and will be removed after dependent clients switch.
 
 Full commit list: `git log upstream/master..v0.1.0`
 

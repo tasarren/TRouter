@@ -34,7 +34,7 @@ TRouter ── combo ── provider ── account ──▶ Claude, Codex, NaN
         └─ usage, quota and latency recorded per request
 ```
 
-TRouter started as a fork of [9Router](https://github.com/decolua/9router) and is now developed on its own. Some internal names (`9router-app`, `~/.9router`) are kept for compatibility. Responses also carry the old `x-9router-*` headers for now.
+TRouter started as a fork of [9Router](https://github.com/decolua/9router) and is now developed on its own. Some internal names (`9router-app`, `~/.9router`) are kept for compatibility.
 
 ## Quick start
 

@@ -34,7 +34,7 @@ TRouter ── combo ── proveedor ── cuenta ──▶ Claude, Codex, NaN
         └─ uso, cuota y latencia guardados en cada petición
 ```
 
-TRouter nació como fork de [9Router](https://github.com/decolua/9router) y ahora es un proyecto propio. Algunos nombres internos (`9router-app`, `~/.9router`) se mantienen por compatibilidad. Las respuestas aún llevan también las cabeceras antiguas `x-9router-*`.
+TRouter nació como fork de [9Router](https://github.com/decolua/9router) y ahora es un proyecto propio. Algunos nombres internos (`9router-app`, `~/.9router`) se mantienen por compatibilidad.
 
 ## Empezar
 

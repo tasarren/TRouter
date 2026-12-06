@@ -110,7 +110,7 @@ describe("chat combo members", () => {
     expect(r.headers.get("x-trouter-account")).toBe("mock");
     expect(r.headers.get("x-trouter-quota")).toBe(`5h=0.82@${reset5h};7d=0.34@${reset7d}`);
     expect(r.headers.get("x-trouter-upstream-request-id")).toBe("req_123");
-    expect(r.headers.get("x-9router-model")).toBe(r.headers.get("x-trouter-model")); // legacy duplicate
+    expect(r.headers.get("x-9router-model")).toBeNull();
   });
 });
 
