@@ -27,6 +27,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { getTargetFormat } from "open-sse/services/provider.js";
+import { formatQuotaHeader } from "open-sse/services/quotaSnapshot.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
@@ -335,7 +336,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
     });
 
-    if (result.success) return withServedHeaders(result.response, modelStr, getTargetFormat(provider, refreshedCredentials) === "claude" ? refreshedCredentials.claudeCacheTtl : null);
+    if (result.success) return withServedHeaders(result.response, modelStr, getTargetFormat(provider, refreshedCredentials) === "claude" ? refreshedCredentials.claudeCacheTtl : null, refreshedCredentials);
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling
@@ -381,10 +382,16 @@ const CONTEXT_1M_BETA = "context-1m-2025-08-07";
 // prompt cache with a TTL we set (Claude format), how long the conversation cache lives.
 // ponytail: format check uses the default transport; a multi-transport provider that
 // serves Claude /messages for a Claude client is not detected. Add when one is used in a combo.
-function withServedHeaders(response, modelStr, cacheTtl) {
+function withServedHeaders(response, modelStr, cacheTtl, credentials = null) {
   if (!response?.headers) return response;
   const headers = new Headers(response.headers);
   headers.set("x-9router-model", modelStr);
   if (cacheTtl !== null) headers.set("x-9router-cache-ttl", cacheTtl === "1h" ? "3600" : "300");
+  // Header values must be ByteStrings: skip account names with non-ASCII text rather than throw.
+  const account = credentials?.connectionName;
+  if (account && /^[\x20-\x7e]+$/.test(account)) headers.set("x-9router-account", account);
+  const quota = credentials?.connectionId ? formatQuotaHeader(credentials.connectionId) : null;
+  if (quota) headers.set("x-9router-quota", quota);
+  if (credentials?.upstreamRequestId) headers.set("x-9router-upstream-request-id", credentials.upstreamRequestId);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

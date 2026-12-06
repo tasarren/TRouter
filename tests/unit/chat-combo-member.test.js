@@ -2,6 +2,7 @@
 // members, per-member cache TTL and the x-9router-* response headers.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { resetFallbackSticky } from "../../open-sse/services/combo.js";
+import { recordQuotaHeaders, getQuotaSnapshot, resetQuotaSnapshots } from "../../open-sse/services/quotaSnapshot.js";
 
 const fx = vi.hoisted(() => ({
   combos: [{ id: "c1", name: "Senior", models: ["cc/claude-opus-5-5[1m]", "cx/gpt-6.2-sol[1m]"] }],
@@ -48,6 +49,7 @@ const chat = (model = "Senior") => handleChat(new Request("http://localhost/v1/c
 beforeEach(() => {
   vi.clearAllMocks();
   resetFallbackSticky();
+  resetQuotaSnapshots();
   fx.settings = {
     comboStrategy: "round-robin",
     claudeCacheTtl: "5m",
@@ -89,5 +91,41 @@ describe("chat combo members", () => {
     const r = await chat("cc/claude-opus-5-5");
     expect(mocks.handleChatCore.mock.calls[0][0].credentials.claudeCacheTtl).toBe("5m");
     expect(r.headers.get("x-9router-cache-ttl")).toBe("300");
+  });
+
+  it("adds the serving account, its live quota and the upstream request id", async () => {
+    const reset5h = Math.floor(Date.now() / 1000) + 3600;
+    const reset7d = reset5h + 86400;
+    recordQuotaHeaders("claude", "conn", new Headers({
+      "anthropic-ratelimit-unified-5h-utilization": "0.82",
+      "anthropic-ratelimit-unified-5h-reset": String(reset5h),
+      "anthropic-ratelimit-unified-7d-utilization": "0.34",
+      "anthropic-ratelimit-unified-7d-reset": String(reset7d),
+    }));
+    mocks.handleChatCore.mockImplementation(async ({ credentials }) => {
+      credentials.upstreamRequestId = "req_123";
+      return ok();
+    });
+    const r = await chat("cc/claude-opus-5-5");
+    expect(r.headers.get("x-9router-account")).toBe("mock");
+    expect(r.headers.get("x-9router-quota")).toBe(`5h=0.82@${reset5h};7d=0.34@${reset7d}`);
+    expect(r.headers.get("x-9router-upstream-request-id")).toBe("req_123");
+  });
+});
+
+describe("quota headers", () => {
+  it("names Codex windows by length, not by slot, and drops expired windows", () => {
+    const future = Math.floor(Date.now() / 1000) + 600;
+    recordQuotaHeaders("codex", "cx-prolite", new Headers({
+      "x-codex-primary-used-percent": "40", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(future),
+      "x-codex-secondary-used-percent": "0", "x-codex-secondary-window-minutes": "0",
+    }));
+    expect(getQuotaSnapshot("cx-prolite").windows).toEqual({ "7d": { used: 0.4, resetAt: future * 1000 } });
+    recordQuotaHeaders("codex", "cx-old", new Headers({
+      "x-codex-primary-used-percent": "10", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-at": "1000",
+    }));
+    expect(getQuotaSnapshot("cx-old")).toBeNull();
+    recordQuotaHeaders("nan", "n1", new Headers({ "x-codex-primary-used-percent": "10" }));
+    expect(getQuotaSnapshot("n1")).toBeNull();
   });
 });
