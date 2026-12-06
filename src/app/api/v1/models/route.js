@@ -55,7 +55,6 @@ const ALIAS_TO_PROVIDER_ID = {
   ...ALIAS_TO_ID,
 };
 
-const COMBO_INTERSECT_KEYS = ["vision", "pdf", "audioInput", "videoInput", "imageOutput", "audioOutput", "search", "tools"];
 
 function comboSeatCapabilities(seat) {
   const slash = seat.indexOf("/");
@@ -447,16 +446,9 @@ export async function buildModelsList(kindFilter, options = {}) {
       entry.kind = combo.kind;
     } else {
       const comboCaps = aggregateComboCapabilities(combo.models, comboByName, comboSeatCapabilities);
-      if (comboCaps) {
-        // A client must not send an image to a combo whose fallback member cannot read
-        // it: modalities are the intersection here (the shared aggregate is a union,
-        // used by the dashboard to show what any member offers).
-        const seatCaps = combo.models.map((seat) => seat.includes("/")
-          ? comboSeatCapabilities(seat)
-          : aggregateComboCapabilities(comboByName[seat], comboByName, comboSeatCapabilities));
-        for (const key of COMBO_INTERSECT_KEYS) comboCaps[key] = seatCaps.every((c) => c?.[key] === true);
-        entry.capabilities = comboCaps;
-      }
+      // Modalities are the union: a request with an image is routed to a member that can
+      // read it (combo.js reorderByCapabilities), so the combo must not hide the modality.
+      if (comboCaps) entry.capabilities = comboCaps;
       // Effort levels follow the first member; other members clamp to their nearest level.
       const firstSeat = combo.models[0];
       if (typeof firstSeat === "string" && firstSeat.includes("/")) {
