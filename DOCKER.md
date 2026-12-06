@@ -1,187 +1,110 @@
-# Docker
+# TRouter with Docker
 
-Run 9Router in a container. Published image: [`decolua/9router`](https://hub.docker.com/r/decolua/9router) — multi-platform `linux/amd64` + `linux/arm64`.
+TRouter ships a `Dockerfile` and a `docker-compose.yml`. There is no published TRouter image yet: you build it from this repository.
 
----
-
-# 👤 For Users
-
-## Quick start
+## Start
 
 ```bash
-docker run -d \
-  -p 20128:20128 \
-  -v "$HOME/.9router:/app/data" \
-  -e DATA_DIR=/app/data \
-  --name 9router \
-  decolua/9router:latest
+git clone https://github.com/tasarren/TRouter.git trouter && cd trouter
+cp .env.example .env        # change INITIAL_PASSWORD, JWT_SECRET, API_KEY_SECRET, MACHINE_ID_SALT
+docker compose up -d --build
 ```
 
-App listens on port `20128`. Open: http://localhost:20128
+Open http://localhost:20128/dashboard and log in with `INITIAL_PASSWORD`.
 
-## Manage container
+Check it:
 
 ```bash
-docker logs -f 9router        # view logs
-docker stop 9router           # stop
-docker start 9router          # start again
-docker rm -f 9router          # remove
+docker compose ps                     # STATUS shows (healthy)
+curl -s http://localhost:20128/api/health   # {"ok":true}
+docker compose logs -f trouter
 ```
 
-## Data persistence
+## Data
 
-```bash
--v "$HOME/.9router:/app/data" \
--e DATA_DIR=/app/data
-```
-
-Without `DATA_DIR`, the app falls back to `~/.9router/` (macOS/Linux) or `%APPDATA%\9router\` (Windows). In the container, `DATA_DIR=/app/data` makes the bind mount work.
-
-Data layout under `$DATA_DIR/`:
+All state lives in the `trouter-data` volume, mounted at `/app/data`:
 
 ```text
-$DATA_DIR/
-├── db/
-│   ├── data.sqlite       # main SQLite database
-│   └── backups/          # auto backups
-└── ...                   # certs, logs, runtime configs
+/app/data/
+├── db/data.sqlite      # accounts, OAuth tokens, API keys, settings, usage
+├── db/backups/         # automatic copies before schema changes
+└── jwt-secret          # only when JWT_SECRET is not set
 ```
 
-Host path: `$HOME/.9router/db/data.sqlite`
-Container path: `/app/data/db/data.sqlite`
+> **Security:** the database holds your OAuth tokens and provider API keys. Protect the volume and every backup like a password file.
 
-## Optional env vars
+Back up while TRouter runs:
 
 ```bash
-docker run -d \
-  -p 20128:20128 \
-  -v "$HOME/.9router:/app/data" \
-  -e DATA_DIR=/app/data \
-  -e PORT=20128 \
-  -e HOSTNAME=0.0.0.0 \
-  -e DEBUG=true \
-  --name 9router \
-  decolua/9router:latest
+docker run --rm -v trouter-data:/data -v "$PWD":/out alpine \
+  tar czf /out/trouter-data-$(date +%F).tgz -C /data .
 ```
 
-## Optional Headroom sidecar
+Restore: stop TRouter, extract the archive into the volume, start TRouter.
 
-The 9Router image does not bundle Python or Headroom. To use Headroom in Docker, run it as a separate service and point 9Router at that proxy:
+## Update
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Schema migrations run at startup and write a backup to `db/backups/` first.
+
+## Behind a reverse proxy (HTTPS)
+
+Set in `.env`:
+
+```bash
+BASE_URL=https://trouter.example.com
+NEXT_PUBLIC_BASE_URL=https://trouter.example.com
+AUTH_COOKIE_SECURE=true
+```
+
+Then turn on **Endpoint & Key → Require API key** in the dashboard. Without it, anyone who reaches the URL can use your accounts.
+
+Proxy settings that matter:
+
+- Long timeouts: streams of reasoning models can run for many minutes. Allow at least 10 minutes of read time and do not buffer responses (Server-Sent Events).
+- Remove the `ports:` mapping from the compose file if only the proxy should reach TRouter.
+- TRouter takes the client IP from the TCP connection. It trusts `X-Forwarded-For` only from a loopback proxy.
+
+Example Traefik labels:
 
 ```yaml
-services:
-  9router:
-    image: decolua/9router:latest
-    ports:
-      - "20128:20128"
-    volumes:
-      - "$HOME/.9router:/app/data"
-    environment:
-      DATA_DIR: /app/data
-      HEADROOM_URL: http://headroom:8787
-    depends_on:
-      - headroom
-
-  headroom:
-    image: ghcr.io/chopratejas/headroom:latest
-    ports:
-      - "8787:8787"
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.trouter.rule: Host(`trouter.example.com`)
+      traefik.http.routers.trouter.entrypoints: websecure
+      traefik.http.routers.trouter.tls: "true"
+      traefik.http.services.trouter.loadbalancer.server.port: "20128"
 ```
 
-In the dashboard, open `Endpoint` → `Token Saver` → `Headroom`, confirm the URL is `http://headroom:8787`, recheck status, then enable Headroom.
+## Headroom (optional)
 
-If Headroom runs on the Docker host instead of as a sidecar, use `http://host.docker.internal:8787` on macOS/Windows. On Linux, add `--add-host=host.docker.internal:host-gateway` or the equivalent compose `extra_hosts` entry.
-
-## Update to latest
+Headroom is an extra token-saving proxy. Start it with the compose profile:
 
 ```bash
-docker pull decolua/9router:latest
-docker rm -f 9router
-# re-run the quick start command
+docker compose --profile headroom up -d
 ```
 
-To pin a specific version instead of following `latest`, use a numbered image tag:
+Then in the dashboard open **Token Saver → Headroom**, check that the URL is `http://headroom:8787`, and turn it on.
+
+## Plain `docker run`
 
 ```bash
-docker pull decolua/9router:0.5.81
+docker build -t trouter:local .
+docker run -d --name trouter --restart unless-stopped -p 20128:20128 \
+  --env-file .env -e DATA_DIR=/app/data -v trouter-data:/app/data trouter:local
 ```
 
----
+## Build options
 
-# 🛠 For Developers
+| Build arg | Default | Use |
+|---|---|---|
+| `NODE_IMAGE` | `node:22.23.4-alpine` | Base image. |
+| `APP_VERSION` | `unknown` | Version label on the image. |
+| `ALPINE_MIRROR` | `dl-cdn.alpinelinux.org` | Regional Alpine mirror. |
+| `NPM_REGISTRY` | `https://registry.npmjs.org/` | Regional npm registry. |
 
-## Build image locally (test)
-
-```bash
-docker build -t 9router .
-
-docker run --rm -p 20128:20128 \
-  -v "$HOME/.9router:/app/data" \
-  -e DATA_DIR=/app/data \
-  9router
-```
-
-The Dockerfile uses the official Alpine and npm registries by default. Regional mirrors can be supplied when needed:
-
-```bash
-docker build \
-  --build-arg ALPINE_MIRROR=mirrors.aliyun.com \
-  --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ \
-  -t 9router .
-```
-
-## Publish (automatic via CI)
-
-Push a Docker-safe semver git tag `vX.Y.Z` (or a prerelease such as `vX.Y.Z-rc.1`) → GitHub Actions builds `linux/amd64` and `linux/arm64` on native runners, health-checks each platform image, verifies the resulting manifest and `/api/health`, then publishes:
-
-- `ghcr.io/decolua/9router:X.Y.Z` + `:latest`
-- `decolua/9router:X.Y.Z` + `:latest`
-
-The `v` prefix is used only for the git tag; image tags omit it. A stable tag push promotes `latest`, but a prerelease tag such as `vX.Y.Z-rc.1` publishes only its numbered image by default. Prereleases require an explicit manual `promote_latest` opt-in. Promotion happens only after both native platform builds, both platform health checks, manifest inspection, and the resolved-manifest smoke test succeed. A failed or timed-out platform build therefore cannot move `latest`.
-
-The workflow rejects SemVer build metadata such as `v1.2.3+build.7` because the `+` form is not a valid Docker image tag. The git tag and both `package.json` versions must match exactly.
-
-```bash
-# Use scripts/release.js (recommended)
-node scripts/release.js "Release title" "Notes"
-
-# Or manually
-git tag v0.5.81 && git push origin v0.5.81
-```
-
-To republish an existing tag, run the `Build and Push Docker Image` workflow manually and provide the exact tag, for example `v0.5.81`, in the `release_tag` input. Manual runs publish the numbered tag but leave `latest` unchanged by default:
-
-```text
-release_tag:     v0.5.81
-promote_latest:  false
-```
-
-The `promote_latest` checkbox is an explicit opt-in for changing `latest`. Use it when a deliberate rollback or recovery should make that version the current default:
-
-```text
-release_tag:     v0.5.75
-promote_latest:  true
-```
-
-Numbered image tags are mutable because a republish can replace their manifest. For a deployment that must be immutable, pin the image digest instead:
-
-```bash
-docker pull decolua/9router@sha256:<verified-digest>
-```
-
-The release workflow runs `/api/health` on each native `amd64` and `arm64` platform image before it uploads the digest artifact or assembles the multi-platform manifest. It then runs a second health check against the resolved version manifest before any requested `latest` promotion.
-
-During recovery, the selected tag remains the application source while the Dockerfile from the workflow revision is used, so an older tag can be rebuilt with the current publishing fixes.
-
-The workflow is tag-driven. Creating a git tag does not automatically create a GitHub Release, so the Releases page and the published package/image tags can be at different versions unless a maintainer creates a release separately.
-
-The upstream repository needs these repository secrets for Docker Hub publishing:
-
-- `DOCKERHUB_USERNAME`
-- `DOCKERHUB_TOKEN`
-
-GHCR publishing uses the workflow's `GITHUB_TOKEN` with package write permission. Forks can publish to their own GHCR namespace, but Docker Hub publication is restricted to the upstream `decolua/9router` repository.
-
-The optional repository variables `ALPINE_MIRROR` and `NPM_REGISTRY` can override the default package mirrors used by the CI Docker build.
-
-Workflow: `.github/workflows/docker-publish.yml`
+The image runs as user `node`, includes `ffmpeg` for speech-to-text, and exposes port `20128`.
