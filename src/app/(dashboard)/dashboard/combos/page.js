@@ -54,6 +54,19 @@ const STRATEGY_OPTIONS = [
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
 
+// Providers whose upstream takes a prompt-cache TTL (cache_control ttl 5m | 1h).
+const CACHE_TTL_PROVIDERS = new Set(["claude", "anthropic"]);
+const CACHE_TTL_OPTIONS = [
+  { value: "", label: "TTL default" },
+  { value: "5m", label: "TTL 5m" },
+  { value: "1h", label: "TTL 1h" },
+];
+
+function supportsCacheTtl(member) {
+  const slash = member.indexOf("/");
+  return slash > 0 && CACHE_TTL_PROVIDERS.has(resolveProviderId(member.slice(0, slash)));
+}
+
 function getPolicyBadgeLabel(strategy = {}) {
   const policy = strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart");
   if (policy === "strict") return "Strict Lock";
@@ -73,6 +86,7 @@ export default function CombosPage() {
   const [editingCombo, setEditingCombo] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   const [comboStrategies, setComboStrategies] = useState({});
+  const [globalCacheTtl, setGlobalCacheTtl] = useState("5m");
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
@@ -198,6 +212,7 @@ export default function CombosPage() {
         setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
       }
       setComboStrategies(settingsData.comboStrategies || {});
+      setGlobalCacheTtl(settingsData.claudeCacheTtl === "1h" ? "1h" : "5m");
       const rawAdapter = settingsData.capacityAdapter || {};
       const normalized = {};
       for (const cap of CAPACITY_ADAPTER_CAPS) {
@@ -224,7 +239,21 @@ export default function CombosPage() {
     }
   };
 
-  const handleCreate = async (data) => {
+  // memberCacheTtl lives in settings.comboStrategies[name], keyed by member string.
+  // Only members still in the combo keep a value; a rename moves the entry.
+  const saveMemberCacheTtl = async (prevName, { name, models, memberCacheTtl }) => {
+    const ttl = Object.fromEntries(Object.entries(memberCacheTtl || {}).filter(([m, v]) => v && models.includes(m)));
+    const updated = { ...comboStrategies };
+    const entry = { ...(updated[prevName] || updated[name] || {}) };
+    if (prevName && prevName !== name) delete updated[prevName];
+    if (Object.keys(ttl).length) entry.memberCacheTtl = ttl;
+    else delete entry.memberCacheTtl;
+    if (Object.keys(entry).length) updated[name] = entry;
+    else delete updated[name];
+    if (JSON.stringify(updated) !== JSON.stringify(comboStrategies)) await persistComboStrategies(updated);
+  };
+
+  const handleCreate = async ({ memberCacheTtl, ...data }) => {
     try {
       const res = await fetch("/api/combos", {
         method: "POST",
@@ -232,6 +261,7 @@ export default function CombosPage() {
         body: JSON.stringify(data),
       });
       if (res.ok) {
+        await saveMemberCacheTtl(null, { ...data, memberCacheTtl });
         await fetchData();
         setShowCreateModal(false);
       } else {
@@ -243,7 +273,8 @@ export default function CombosPage() {
     }
   };
 
-  const handleUpdate = async (id, data) => {
+  const handleUpdate = async (id, { memberCacheTtl, ...data }) => {
+    const prevName = combos.find((c) => c.id === id)?.name;
     try {
       const res = await fetch(`/api/combos/${id}`, {
         method: "PUT",
@@ -251,6 +282,7 @@ export default function CombosPage() {
         body: JSON.stringify(data),
       });
       if (res.ok) {
+        await saveMemberCacheTtl(prevName, { ...data, memberCacheTtl });
         await fetchData();
         setEditingCombo(null);
       } else {
@@ -570,6 +602,7 @@ export default function CombosPage() {
                   onEdit={() => setEditingCombo(combo)}
                   onDelete={() => handleDelete(combo.id)}
                   strategy={comboStrategies[combo.name] || {}}
+                  globalCacheTtl={globalCacheTtl}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
                   selected={selectedIds.includes(combo.id)}
                   onToggleSelect={() => toggleSelect(combo.id)}
@@ -595,6 +628,7 @@ export default function CombosPage() {
           isOpen={showCreateModal}
           onClose={() => setShowCreateModal(false)}
           onSave={handleCreate}
+          globalCacheTtl={globalCacheTtl}
           activeProviders={activeProviders}
         />
       )}
@@ -606,6 +640,8 @@ export default function CombosPage() {
           combo={editingCombo}
           onClose={() => setEditingCombo(null)}
           onSave={(data) => handleUpdate(editingCombo.id, data)}
+          memberCacheTtl={comboStrategies[editingCombo.name]?.memberCacheTtl}
+          globalCacheTtl={globalCacheTtl}
           activeProviders={activeProviders}
         />
       )}
@@ -656,7 +692,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
-function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect }) {
+function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, globalCacheTtl = "5m", onSetStrategy, selected = false, onToggleSelect }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -696,6 +732,11 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                 combo.models.slice(0, 3).map((model, index) => (
                   <code key={index} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5">
                     <span>{model}</span>
+                    {supportsCacheTtl(model) && (
+                      <span title={strategy.memberCacheTtl?.[model] ? "Cache TTL set on this combo" : "Cache TTL from the global Claude setting"}>
+                        · {strategy.memberCacheTtl?.[model] || globalCacheTtl}
+                      </span>
+                    )}
                     <CapacityBadges caps={
                       comboByName[model]
                         ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
@@ -1080,7 +1121,7 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
   );
 }
 
-function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
+function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove, cacheTtl, globalCacheTtl, onCacheTtl }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({ id });
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -1146,6 +1187,18 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
         </div>
       )}
 
+      {supportsCacheTtl(model) && (
+        <select
+          value={cacheTtl || ""}
+          onChange={(e) => onCacheTtl(e.target.value)}
+          aria-label={`Cache TTL for ${model}`}
+          title={`Prompt cache TTL. Default follows the global Claude setting (${globalCacheTtl})`}
+          className="shrink-0 rounded border border-border bg-transparent px-1 py-0.5 text-[11px] text-text-main"
+        >
+          {CACHE_TTL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.value ? o.label : `${o.label} (${globalCacheTtl})`}</option>)}
+        </select>
+      )}
+
       {/* Priority arrows */}
       <div className="flex shrink-0 items-center gap-0.5">
         <button
@@ -1178,10 +1231,11 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
   );
 }
 
-function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null }) {
+function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null, memberCacheTtl = {}, globalCacheTtl = "5m" }) {
   // Initialize state with combo values - key prop on parent handles reset on remount
   const [name, setName] = useState(combo?.name || "");
   const [models, setModels] = useState(combo?.models || []);
+  const [cacheTtl, setCacheTtl] = useState(memberCacheTtl || {});
   const [showModelSelect, setShowModelSelect] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState("");
@@ -1272,7 +1326,7 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
   const handleSave = async () => {
     if (!validateName(name)) return;
     setSaving(true);
-    await onSave({ name: name.trim(), models });
+    await onSave({ name: name.trim(), models, memberCacheTtl: cacheTtl });
     setSaving(false);
   };
 
@@ -1329,6 +1383,9 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
                       onMoveUp={() => handleMoveUp(index)}
                       onMoveDown={() => handleMoveDown(index)}
                       onRemove={() => handleRemoveModel(index)}
+                      cacheTtl={cacheTtl[model]}
+                      globalCacheTtl={globalCacheTtl}
+                      onCacheTtl={(v) => setCacheTtl((prev) => ({ ...prev, [model]: v }))}
                     />
                   ))}
                 </div>
