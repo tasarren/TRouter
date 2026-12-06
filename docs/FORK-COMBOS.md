@@ -62,8 +62,8 @@ The consumer side (OpenCode agents and DCP) is documented in `~/.config/opencode
 
 ## Response headers
 
-- `x-9router-model`: the member that served the request.
-- `x-9router-cache-ttl`: the prompt cache TTL in seconds (`300` or `3600`). Only sent when the target uses
+- `x-trouter-model`: the member that served the request.
+- `x-trouter-cache-ttl`: the prompt cache TTL in seconds (`300` or `3600`). Only sent when the target uses
   the Claude format. DCP reads it to time idle compression.
 - Limit: a multi-transport provider that sends Claude format through `/messages` (for example `ocg`) does not
   get the TTL header.

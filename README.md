@@ -34,7 +34,7 @@ TRouter ── combo ── provider ── account ──▶ Claude, Codex, NaN
         └─ usage, quota and latency recorded per request
 ```
 
-TRouter started as a fork of [9Router](https://github.com/decolua/9router) and is now developed on its own. Some internal names (`9router-app`, `x-9router-*` headers, `~/.9router`) are kept for compatibility.
+TRouter started as a fork of [9Router](https://github.com/decolua/9router) and is now developed on its own. Some internal names (`9router-app`, `~/.9router`) are kept for compatibility. Responses also carry the old `x-9router-*` headers for now.
 
 ## Quick start
 
@@ -176,13 +176,13 @@ Every chat response carries:
 
 | Header | Value |
 |---|---|
-| `x-9router-model` | The member or model that served the request, e.g. `cc/claude-opus-5-5[1m]`. |
-| `x-9router-cache-ttl` | Prompt-cache TTL in seconds (`300` or `3600`) when the provider uses prompt caching. |
-| `x-9router-account` | The account name that served the request. |
-| `x-9router-quota` | Live quota of that account: `5h=0.43@1796581800;7d=0.79@1796760000` (used fraction @ reset epoch seconds). |
-| `x-9router-upstream-request-id` | The provider's request id, for support tickets. |
+| `x-trouter-model` | The member or model that served the request, e.g. `cc/claude-opus-5-5[1m]`. |
+| `x-trouter-cache-ttl` | Prompt-cache TTL in seconds (`300` or `3600`) when the provider uses prompt caching. |
+| `x-trouter-account` | The account name that served the request. |
+| `x-trouter-quota` | Live quota of that account: `5h=0.43@1796581800;7d=0.79@1796760000` (used fraction @ reset epoch seconds). |
+| `x-trouter-upstream-request-id` | The provider's request id, for support tickets. |
 
-Send `x-9router-token-saver: off` to skip all token savers for one request.
+Send `x-trouter-token-saver: off` to skip all token savers for one request.
 
 ## Development
 

@@ -34,7 +34,7 @@ TRouter ── combo ── proveedor ── cuenta ──▶ Claude, Codex, NaN
         └─ uso, cuota y latencia guardados en cada petición
 ```
 
-TRouter nació como fork de [9Router](https://github.com/decolua/9router) y ahora es un proyecto propio. Algunos nombres internos (`9router-app`, cabeceras `x-9router-*`, `~/.9router`) se mantienen por compatibilidad.
+TRouter nació como fork de [9Router](https://github.com/decolua/9router) y ahora es un proyecto propio. Algunos nombres internos (`9router-app`, `~/.9router`) se mantienen por compatibilidad. Las respuestas aún llevan también las cabeceras antiguas `x-9router-*`.
 
 ## Empezar
 
@@ -176,13 +176,13 @@ Cada respuesta de chat incluye:
 
 | Cabecera | Valor |
 |---|---|
-| `x-9router-model` | El miembro o modelo que ha respondido, p. ej. `cc/claude-opus-5-5[1m]`. |
-| `x-9router-cache-ttl` | TTL de la caché de prompts en segundos (`300` o `3600`) cuando el proveedor usa caché de prompts. |
-| `x-9router-account` | El nombre de la cuenta que ha respondido. |
-| `x-9router-quota` | Cuota en directo de esa cuenta: `5h=0.43@1796581800;7d=0.79@1796760000` (fracción usada @ reinicio en segundos epoch). |
-| `x-9router-upstream-request-id` | El id de petición del proveedor, para abrir tickets de soporte. |
+| `x-trouter-model` | El miembro o modelo que ha respondido, p. ej. `cc/claude-opus-5-5[1m]`. |
+| `x-trouter-cache-ttl` | TTL de la caché de prompts en segundos (`300` o `3600`) cuando el proveedor usa caché de prompts. |
+| `x-trouter-account` | El nombre de la cuenta que ha respondido. |
+| `x-trouter-quota` | Cuota en directo de esa cuenta: `5h=0.43@1796581800;7d=0.79@1796760000` (fracción usada @ reinicio en segundos epoch). |
+| `x-trouter-upstream-request-id` | El id de petición del proveedor, para abrir tickets de soporte. |
 
-Envía `x-9router-token-saver: off` para saltarte todos los ahorradores de tokens en una petición.
+Envía `x-trouter-token-saver: off` para saltarte todos los ahorradores de tokens en una petición.
 
 ## Desarrollo
 
