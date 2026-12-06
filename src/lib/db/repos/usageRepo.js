@@ -14,7 +14,12 @@ function maskApiKey(key) {
 const PENDING_TIMEOUT_MS = 60 * 1000;
 const RING_CAP = 50;
 const CONN_CACHE_TTL_MS = 30 * 1000;
-const PERIOD_MS = { "24h": 86400000, "7d": 604800000, "30d": 2592000000, "60d": 5184000000 };
+const HOUR_MS = 3600000;
+const DAY_MS = 86400000;
+const PERIOD_MS = { "24h": DAY_MS, "48h": 2 * DAY_MS, "72h": 3 * DAY_MS, "7d": 7 * DAY_MS, "14d": 14 * DAY_MS, "30d": 30 * DAY_MS, "60d": 60 * DAY_MS };
+// Presets read from the daily rollups; shorter ones and custom ranges read raw history.
+const DAILY_PERIOD_DAYS = { "7d": 7, "14d": 14, "30d": 30, "60d": 60, all: null };
+export const USAGE_PERIODS = ["today", "24h", "48h", "72h", "7d", "14d", "30d", "60d", "all"];
 
 // In-memory state shared across Next.js modules
 if (!global._pendingRequests) global._pendingRequests = { byModel: {}, byAccount: {} };
@@ -172,7 +177,7 @@ async function ensureRingInitialized() {
   recentRing.initialized = true;
   try {
     const db = await getAdapter();
-    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ORDER BY id DESC LIMIT ?`, [RING_CAP]);
+    const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory WHERE 1=1${OK_ROWS} ORDER BY id DESC LIMIT ?`, [RING_CAP]);
     recentRing.items = rows.reverse().map((r) => ({
       timestamp: r.timestamp, provider: r.provider, model: r.model, connectionId: r.connectionId,
       apiKey: r.apiKey, endpoint: r.endpoint, cost: r.cost, status: r.status,
@@ -262,6 +267,29 @@ export async function saveRequestUsage(entry) {
     const tokens = entry.tokens || {};
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
+    const failed = entry.status === "error";
+    const latencyMs = Number.isFinite(entry.latency?.total) ? Math.round(entry.latency.total) : null;
+    const ttftMs = Number.isFinite(entry.latency?.ttft) ? Math.round(entry.latency.ttft) : null;
+    const insertRow = () => db.run(
+      `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, cachedTokens, cacheWriteTokens, reasoningTokens, ttftMs, latencyMs, statusCode) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        entry.timestamp, entry.provider || null, entry.model || null,
+        entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
+        promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
+        stringifyJson(tokens), stringifyJson({}),
+        tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
+        tokens.cache_creation_input_tokens || 0,
+        tokens.reasoning_tokens || 0,
+        ttftMs, latencyMs, entry.statusCode ?? (failed ? null : 200),
+      ]
+    );
+
+    // Failures feed the analytics series only: no daily rollup, ring or lifetime count.
+    if (failed) {
+      insertRow();
+      scheduleStatsEvent("update", 250);
+      return;
+    }
 
     let inserted = false;
 
@@ -292,15 +320,7 @@ export async function saveRequestUsage(entry) {
         return;
       }
 
-      db.run(
-        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
-          promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-          stringifyJson(tokens), stringifyJson({}),
-        ]
-      );
+      insertRow();
 
       const dateKey = getLocalDateKey(entry.timestamp);
       const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
@@ -358,8 +378,10 @@ function loadDaysInRange(adapter, maxDays) {
 }
 
 // Optional provider/account filter, appended to usageHistory queries.
+// Failed-request rows (status "error") are excluded: they carry no tokens or cost.
+const OK_ROWS = " AND COALESCE(status, 'ok') != 'error'";
 function historyFilter(provider, connectionId) {
-  const conds = [];
+  const conds = [OK_ROWS];
   const args = [];
   if (provider) { conds.push(" AND provider = ?"); args.push(provider); }
   if (connectionId) { conds.push(" AND connectionId = ?"); args.push(connectionId); }
@@ -373,7 +395,7 @@ function loadDays(db, maxDays, connectionId) {
   const today = new Date();
   const cutoff = maxDays == null ? "" : new Date(today.getFullYear(), today.getMonth(), today.getDate() - maxDays + 1).toISOString();
   const rows = db.all(
-    `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, tokens FROM usageHistory WHERE connectionId = ? AND timestamp >= ?`,
+    `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, tokens FROM usageHistory WHERE connectionId = ? AND timestamp >= ?${OK_ROWS}`,
     [connectionId, cutoff]
   );
   const days = {};
@@ -381,7 +403,7 @@ function loadDays(db, maxDays, connectionId) {
   return Object.keys(days).sort().map((dateKey) => ({ dateKey, data: days[dateKey] }));
 }
 
-export async function getUsageStats(period = "all", { provider = "", connectionId = "" } = {}) {
+export async function getUsageStats(period = "all", { provider = "", connectionId = "", from = null, to = null } = {}) {
   const db = await getAdapter();
   const { pWhere, pArgs } = historyFilter(provider, connectionId);
 
@@ -452,11 +474,11 @@ export async function getUsageStats(period = "all", { provider = "", connectionI
     }
   }
 
-  const useDailySummary = period !== "24h" && period !== "today";
+  const custom = from != null && to != null;
+  const useDailySummary = !custom && period in DAILY_PERIOD_DAYS;
 
   if (useDailySummary) {
-    const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
-    const maxDays = periodDays[period] || null;
+    const maxDays = DAILY_PERIOD_DAYS[period];
     const dayRows = loadDays(db, maxDays, connectionId);
     const providerFilter = provider;
 
@@ -587,25 +609,18 @@ export async function getUsageStats(period = "all", { provider = "", connectionI
       if (stats.byEndpoint[endpointKey] && new Date(ts) > new Date(stats.byEndpoint[endpointKey].lastUsed)) stats.byEndpoint[endpointKey].lastUsed = ts;
     }
   } else {
-    // 24h / today: live history
-    let cutoff;
-    if (period === "today") {
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-      cutoff = startOfDay.toISOString();
-    } else {
-      cutoff = new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
-    }
+    // Short presets and custom ranges: live history.
+    // ponytail: a long custom range scans every row in JS; move it to SQL GROUP BY if it gets slow.
+    const range = custom ? { from, to } : resolveRange(period);
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ?${pWhere}`,
-      [cutoff, ...pArgs]
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cachedTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?${pWhere}`,
+      [new Date(range.from).toISOString(), new Date(range.to).toISOString(), ...pArgs]
     );
 
     for (const r of filtered) {
-      const tokens = parseJson(r.tokens, {}) || {};
-      const promptTokens = tokens.prompt_tokens || tokens.input_tokens || r.promptTokens || 0;
-      const completionTokens = tokens.completion_tokens || tokens.output_tokens || r.completionTokens || 0;
-      const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
+      const promptTokens = r.promptTokens || 0;
+      const completionTokens = r.completionTokens || 0;
+      const cachedTokens = r.cachedTokens || 0;
       const entryCost = r.cost || 0;
       const providerDisplayName = providerNodeNameMap[r.provider] || r.provider;
 
@@ -684,123 +699,153 @@ export async function getUsageStats(period = "all", { provider = "", connectionI
   return stats;
 }
 
-export async function getChartData(period = "7d", provider = "", connectionId = "") {
+// Time range of a preset in epoch ms. Day presets start at local midnight so their
+// buckets line up with calendar days; "all" starts at the first recorded request.
+export function resolveRange(period, db = null, now = Date.now()) {
+  const startOfDay = (daysBack) => {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - daysBack);
+    return d.getTime();
+  };
+  switch (period) {
+    case "today": return { from: startOfDay(0), to: now };
+    case "24h": case "48h": case "72h": return { from: now - PERIOD_MS[period], to: now };
+    case "7d": case "14d": case "30d": case "60d": return { from: startOfDay(DAILY_PERIOD_DAYS[period] - 1), to: now };
+    case "all": {
+      const first = db?.get(`SELECT MIN(timestamp) AS ts FROM usageHistory`)?.ts;
+      return { from: first ? startOfDay(Math.max(0, Math.floor((now - new Date(first).getTime()) / DAY_MS))) : startOfDay(0), to: now };
+    }
+    default: return null;
+  }
+}
+
+export const SERIES_BUCKETS_MS = [1000, 5000, 10000, 30000, 60000, 300000, 900000, 1800000, HOUR_MS, 3 * HOUR_MS, 6 * HOUR_MS, 12 * HOUR_MS, DAY_MS];
+const AUTO_BUCKET_TARGET = 240;
+const MAX_BUCKETS = 5000;
+export const SERIES_GROUPS = ["model", "provider", "account", "endpoint", "status"];
+
+// Smallest step that keeps the bucket count under the target (auto) or the hard cap.
+export function pickBucketMs(spanMs, requestedMs = null) {
+  const limit = requestedMs ? MAX_BUCKETS : AUTO_BUCKET_TARGET;
+  const floor = requestedMs || 0;
+  return SERIES_BUCKETS_MS.find((ms) => ms >= floor && spanMs / ms <= limit) || DAY_MS;
+}
+
+function groupKeySql(groupBy) {
+  switch (groupBy) {
+    case "provider": return "COALESCE(provider, '')";
+    case "account": return "COALESCE(connectionId, '')";
+    case "endpoint": return "COALESCE(endpoint, 'Unknown')";
+    case "status": return "CASE WHEN status = 'error' THEN CAST(COALESCE(statusCode, 'error') AS TEXT) ELSE 'ok' END";
+    default: return "COALESCE(model, '') || '|' || COALESCE(provider, '')";
+  }
+}
+
+function percentile(sorted, p) {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+}
+
+function latencyStats(lat, ttft) {
+  lat.sort((a, b) => a - b);
+  ttft.sort((a, b) => a - b);
+  return {
+    p50: percentile(lat, 50), p95: percentile(lat, 95), p99: percentile(lat, 99),
+    ttftP50: percentile(ttft, 50), ttftP95: percentile(ttft, 95),
+  };
+}
+
+const METRIC_KEYS = ["requests", "errors", "input", "cached", "cacheWrite", "output", "reasoning", "cost"];
+const emptyMetrics = () => Object.fromEntries(METRIC_KEYS.map((k) => [k, 0]));
+function addMetrics(target, row) {
+  for (const k of METRIC_KEYS) target[k] += row[k] || 0;
+}
+
+/**
+ * Time series of usage between `from` and `to` (epoch ms), one bucket per `bucketMs`
+ * (auto when null). Each bucket carries request/error counts, token types, cost,
+ * latency percentiles and a per-group split (`groupBy`). Also returns totals and a
+ * per-group breakdown for the whole range. Failed requests count only as errors.
+ */
+export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", groupBy = "model" }) {
   const db = await getAdapter();
-  const now = Date.now();
-  const { pWhere, pArgs } = historyFilter(provider, connectionId);
-  const pickDay = (d) => (d && provider ? d.byProvider?.[provider] : d);
-  const addRow = (bucket, r) => {
-    const tokens = (r.promptTokens || 0) + (r.completionTokens || 0);
-    const cost = r.cost || 0;
-    bucket.tokens += tokens;
-    bucket.cost += cost;
-    bucket.requests += 1;
-    const m = (bucket.models[`${r.model}|${r.provider}`] ||= { tokens: 0, cost: 0, requests: 0 });
-    m.tokens += tokens;
-    m.cost += cost;
-    m.requests += 1;
-  };
-  const dayModels = (day) => {
-    const models = {};
-    for (const [key, m] of Object.entries(day?.byModel || {})) {
-      const p = m.provider || key.split("|")[1];
-      if (provider && p !== provider) continue;
-      models[`${m.rawModel || key.split("|")[0]}|${p}`] = {
-        tokens: (m.promptTokens || 0) + (m.completionTokens || 0),
-        cost: m.cost || 0,
-        requests: m.requests || 0,
-      };
-    }
-    return models;
-  };
-  const dayBucket = (label, day) => {
-    const dayData = pickDay(day);
-    return {
-      label,
-      tokens: dayData ? (dayData.promptTokens || 0) + (dayData.completionTokens || 0) : 0,
-      cost: dayData ? (dayData.cost || 0) : 0,
-      requests: dayData ? (dayData.requests || 0) : 0,
-      models: dayModels(day),
-    };
-  };
+  const step = pickBucketMs(to - from, bucketMs);
+  const conds = ["timestamp >= ?", "timestamp <= ?"];
+  const args = [new Date(from).toISOString(), new Date(to).toISOString()];
+  if (provider) { conds.push("provider = ?"); args.push(provider); }
+  if (connectionId) { conds.push("connectionId = ?"); args.push(connectionId); }
+  if (model) { conds.push("model = ?"); args.push(model); }
+  if (status === "error") conds.push("status = 'error'");
+  if (status === "ok") conds.push("COALESCE(status, 'ok') != 'error'");
+  const where = conds.join(" AND ");
+  const bucketSql = `CAST((julianday(timestamp) - julianday(?)) * 86400000.0 / ? AS INTEGER)`;
+  const bucketArgs = [new Date(from).toISOString(), step];
+  const key = groupKeySql(groupBy);
 
-  if (period === "today") {
-    const bucketCount = 24;
-    const bucketMs = 3600000;
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    const startTime = startOfDay.getTime();
-    const endTime = startTime + bucketCount * bucketMs;
-    const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-    const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0, models: {} }));
+  const rows = db.all(
+    `SELECT ${bucketSql} AS b, ${key} AS k, COUNT(*) AS requests,
+       SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
+       SUM(promptTokens) AS input, SUM(cachedTokens) AS cached, SUM(cacheWriteTokens) AS cacheWrite,
+       SUM(completionTokens) AS output, SUM(reasoningTokens) AS reasoning, SUM(cost) AS cost
+     FROM usageHistory WHERE ${where} GROUP BY b, k`,
+    [...bucketArgs, ...args]
+  );
+  // ponytail: latency rows load into JS for exact percentiles. Fine for days of data;
+  // switch to sampled or pre-bucketed percentiles if ranges get very large.
+  const latRows = db.all(
+    `SELECT ${bucketSql} AS b, ${key} AS k, latencyMs, ttftMs FROM usageHistory WHERE ${where} AND latencyMs IS NOT NULL`,
+    [...bucketArgs, ...args]
+  );
 
-    const rows = db.all(
-      `SELECT timestamp, provider, model, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?${pWhere}`,
-      [new Date(startTime).toISOString(), ...pArgs]
-    );
-    for (const r of rows) {
-      const t = new Date(r.timestamp).getTime();
-      if (t < startTime || t >= endTime) continue;
-      const idx = Math.floor((t - startTime) / bucketMs);
-      if (idx >= 0 && idx < bucketCount) addRow(buckets[idx], r);
-    }
-    return buckets;
+  const count = Math.max(1, Math.ceil((to - from) / step));
+  const buckets = Array.from({ length: count }, (_, i) => ({ t: from + i * step, ...emptyMetrics(), groups: {} }));
+  const totals = emptyMetrics();
+  const groups = {};
+  for (const r of rows) {
+    const bucket = buckets[Math.min(Math.max(r.b, 0), count - 1)];
+    addMetrics(bucket, r);
+    addMetrics(totals, r);
+    addMetrics((groups[r.k] ||= emptyMetrics()), r);
+    const g = (bucket.groups[r.k] ||= { requests: 0, tokens: 0, cost: 0 });
+    g.requests += r.requests;
+    g.tokens += (r.input || 0) + (r.output || 0);
+    g.cost += r.cost || 0;
   }
 
-  if (period === "24h") {
-    const bucketCount = 24;
-    const bucketMs = 3600000;
-    const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-    const startTime = now - bucketCount * bucketMs;
-    const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0, models: {} }));
+  const lat = { all: [[], []], buckets: new Map(), groups: new Map() };
+  const push = (map, id, r) => {
+    if (!map.has(id)) map.set(id, [[], []]);
+    const [l, t] = map.get(id);
+    l.push(r.latencyMs);
+    if (r.ttftMs != null) t.push(r.ttftMs);
+  };
+  for (const r of latRows) {
+    lat.all[0].push(r.latencyMs);
+    if (r.ttftMs != null) lat.all[1].push(r.ttftMs);
+    push(lat.buckets, Math.min(Math.max(r.b, 0), count - 1), r);
+    push(lat.groups, r.k, r);
+  }
+  buckets.forEach((b, i) => Object.assign(b, latencyStats(...(lat.buckets.get(i) || [[], []]))));
 
-    const rows = db.all(
-      `SELECT timestamp, provider, model, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?${pWhere}`,
-      [new Date(startTime).toISOString(), ...pArgs]
-    );
-    for (const r of rows) {
-      const t = new Date(r.timestamp).getTime();
-      if (t < startTime || t > now) continue;
-      addRow(buckets[Math.min(Math.floor((t - startTime) / bucketMs), bucketCount - 1)], r);
+  // Filter options for the whole range, independent of the active filters.
+  const facets = { providers: [], models: [], accounts: [] };
+  const seen = { providers: new Set(), models: new Set(), accounts: new Set() };
+  for (const r of db.all(`SELECT DISTINCT provider, model, connectionId FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?`, args.slice(0, 2))) {
+    for (const [k, v] of [["providers", r.provider], ["models", r.model], ["accounts", r.connectionId]]) {
+      if (v && !seen[k].has(v)) { seen[k].add(v); facets[k].push(v); }
     }
-    return buckets;
   }
+  for (const list of Object.values(facets)) list.sort();
 
-  const labelFn = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-
-  if (period === "all") {
-    const dayRows = loadDays(db, null, connectionId);
-    if (!dayRows.length) return [];
-    const dayMap = {};
-    for (const r of dayRows) dayMap[r.dateKey] = parseJson(r.data, {});
-
-    const earliest = new Date(dayRows[0].dateKey + "T00:00:00");
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diffDays = Math.max(1, Math.round((today - earliest) / 86400000) + 1);
-
-    return Array.from({ length: diffDays }, (_, i) => {
-      const d = new Date(earliest);
-      d.setDate(d.getDate() + i);
-      const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      return dayBucket(labelFn(d), dayMap[dateKey]);
-    });
-  }
-
-  const bucketCount = period === "7d" ? 7 : period === "30d" ? 30 : 60;
-  const today = new Date();
-
-  // Build map of dateKey → day data
-  const dayRows = loadDays(db, bucketCount, connectionId);
-  const dayMap = {};
-  for (const r of dayRows) dayMap[r.dateKey] = parseJson(r.data, {});
-
-  return Array.from({ length: bucketCount }, (_, i) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() - (bucketCount - 1 - i));
-    const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    return dayBucket(labelFn(d), dayMap[dateKey]);
-  });
+  return {
+    from, to, bucketMs: step, groupBy, facets,
+    buckets,
+    totals: { ...totals, ...latencyStats(...lat.all) },
+    breakdown: Object.entries(groups)
+      .map(([k, m]) => ({ key: k, ...m, ...latencyStats(...(lat.groups.get(k) || [[], []])) }))
+      .sort((a, b) => b.requests - a.requests),
+  };
 }
 
 function formatLogDate(date = new Date()) {

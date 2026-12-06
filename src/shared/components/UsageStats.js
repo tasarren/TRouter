@@ -15,6 +15,7 @@ import Badge from "./Badge";
 import Card from "./Card";
 import OverviewCards from "@/app/(dashboard)/dashboard/usage/components/OverviewCards";
 import UsageTable, { fmt, fmtTime, fmtTokens } from "@/app/(dashboard)/dashboard/usage/components/UsageTable";
+import { DEFAULT_RANGE, rangeParams } from "@/app/(dashboard)/dashboard/usage/components/usageRange";
 import dynamic from "next/dynamic";
 // Lazy-load: keeps @xyflow/react and recharts out of the initial bundle
 const ProviderTopology = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderTopology"), { ssr: false });
@@ -209,16 +210,8 @@ const TABLE_OPTIONS = [
   { value: "endpoint", label: "Usage by Endpoint" },
 ];
 
-const PERIODS = [
-  { value: "today", label: "Today" },
-  { value: "24h", label: "24h" },
-  { value: "7d", label: "7D" },
-  { value: "30d", label: "30D" },
-  { value: "60d", label: "60D" },
-  { value: "all", label: "All" },
-];
 
-export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false } = {}) {
+export default function UsageStats({ range = DEFAULT_RANGE }) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -231,15 +224,12 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
   const [providers, setProviders] = useState([]);
-  const [periodLocal, setPeriodLocal] = useState("today");
   const [providerFilter, setProviderFilter] = useState("");
   const [accountFilter, setAccountFilter] = useState("");
   const [accounts, setAccounts] = useState([]);
   const priv = usePrivate();
   const isInitialLoad = useRef(true);
   const hasLoadedStats = useRef(false);
-  const period = periodProp ?? periodLocal;
-  const setPeriod = setPeriodProp ?? setPeriodLocal;
 
   // Fetch connected providers once, deduplicate by provider type
   // Always include noAuth free providers (e.g. opencode) regardless of connections
@@ -275,7 +265,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       .catch(() => {});
   }, []);
 
-  // Fetch filtered stats via REST when period changes
+  // Fetch filtered stats via REST when the range or filters change
   useEffect(() => {
     // First load: show full spinner; subsequent: show subtle fetching indicator
     if (isInitialLoad.current) {
@@ -285,9 +275,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       setFetching(true);
     }
 
-    const qs = new URLSearchParams({ period });
-    if (providerFilter) qs.set("provider", providerFilter);
-    if (accountFilter) qs.set("account", accountFilter);
+    const qs = rangeParams(range, { provider: providerFilter, account: accountFilter });
     fetch(`/api/usage/stats?${qs}`)
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
@@ -302,7 +290,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         setLoading(false);
         setFetching(false);
       });
-  }, [period, providerFilter, accountFilter]);
+  }, [range, providerFilter, accountFilter]);
 
   // SSE connection - real-time updates for activeRequests + recentRequests only
   useEffect(() => {
@@ -489,27 +477,6 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {/* Period selector (hidden when controlled by parent) */}
-      {!hidePeriodSelector && (
-        <div className="flex w-full items-center gap-2 sm:w-auto sm:self-end">
-          <div className="grid flex-1 grid-cols-6 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex sm:flex-none">
-            {PERIODS.map((p) => (
-              <button
-                key={p.value}
-                onClick={() => setPeriod(p.value)}
-                disabled={fetching}
-                className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${period === p.value ? "bg-primary text-white shadow-sm" : "text-text-muted hover:bg-bg-hover hover:text-text"}`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-          {fetching && (
-            <span className="material-symbols-outlined text-[16px] text-text-muted animate-spin">progress_activity</span>
-          )}
-        </div>
-      )}
-
       {/* Provider filter */}
       <div className="flex items-center gap-2 sm:self-end">
         <label htmlFor="usage-provider-filter" className="text-sm text-text-muted">Provider</label>
@@ -544,6 +511,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
             </select>
           </>
         )}
+        {fetching && (
+          <span className="material-symbols-outlined animate-spin text-[16px] text-text-muted" aria-label="Loading">progress_activity</span>
+        )}
       </div>
 
       {/* Overview cards */}
@@ -562,8 +532,8 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
       )}
 
-      {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <UsageChart period={period} provider={providerFilter} account={accountFilter} />}
+      {/* Usage over time */}
+      {loading ? spinner : <UsageChart range={range} provider={providerFilter} account={accountFilter} />}
 
       {/* Provider and model breakdown charts */}
       {!loading && (stats.byProvider || stats.byModel) && (

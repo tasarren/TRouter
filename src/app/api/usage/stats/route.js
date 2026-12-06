@@ -1,21 +1,26 @@
 import { NextResponse } from "next/server";
-import { getUsageStats } from "@/lib/usageDb";
-
-const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);
+import { getUsageStats, USAGE_PERIODS } from "@/lib/usageDb";
 
 export const dynamic = "force-dynamic";
 
+// GET /api/usage/stats?period=7d | from=<ms>&to=<ms> [&provider&account]
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const period = searchParams.get("period") || "7d";
-    const provider = searchParams.get("provider") || "";
+    const from = searchParams.has("from") ? Number(searchParams.get("from")) : null;
+    const to = searchParams.has("to") ? Number(searchParams.get("to")) : null;
+    const custom = from != null || to != null;
 
-    if (!VALID_PERIODS.has(period)) {
+    if (custom ? !(Number.isFinite(from) && Number.isFinite(to) && from < to) : !USAGE_PERIODS.includes(period)) {
       return NextResponse.json({ error: "Invalid period" }, { status: 400 });
     }
 
-    const stats = await getUsageStats(period, { provider, connectionId: searchParams.get("account") || "" });
+    const stats = await getUsageStats(period, {
+      provider: searchParams.get("provider") || "",
+      connectionId: searchParams.get("account") || "",
+      ...(custom ? { from, to } : {}),
+    });
     return NextResponse.json(stats);
   } catch (error) {
     console.error("[API] Failed to get usage stats:", error);

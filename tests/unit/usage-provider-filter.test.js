@@ -38,6 +38,9 @@ afterAll(() => {
 });
 
 describe("usage provider filter", () => {
+  const series = (period, opts = {}) => db.getUsageSeries({ ...db.resolveRange(period, null), ...opts });
+  const tokens = (m) => m.input + m.output;
+
   it.each(["24h", "7d"])("stats %s only count the selected provider", async (period) => {
     const all = await db.getUsageStats(period);
     expect(all.totalRequests).toBe(3);
@@ -50,22 +53,20 @@ describe("usage provider filter", () => {
     expect(nan.recentRequests.map((r) => r.provider)).toEqual(["nan", "nan"]);
   });
 
-  it.each(["24h", "7d"])("chart %s only counts the selected provider", async (period) => {
-    const sum = (rows) => rows.reduce((s, r) => s + r.tokens, 0);
-    expect(sum(await db.getChartData(period))).toBe(450);
-    expect(sum(await db.getChartData(period, "nan"))).toBe(120);
+  it.each(["24h", "7d"])("series %s only counts the selected provider", async (period) => {
+    expect(tokens((await series(period)).totals)).toBe(450);
+    expect(tokens((await series(period, { provider: "nan" })).totals)).toBe(120);
   });
 
-  it.each(["24h", "7d"])("chart %s splits each bucket per model", async (period) => {
-    const models = {};
-    for (const b of await db.getChartData(period)) {
-      expect(Object.values(b.models).reduce((s, m) => s + m.tokens, 0)).toBe(b.tokens);
-      for (const [k, m] of Object.entries(b.models)) models[k] = (models[k] || 0) + m.tokens;
+  it.each(["24h", "7d"])("series %s splits each bucket per model and token type", async (period) => {
+    const data = await series(period);
+    for (const b of data.buckets) {
+      expect(Object.values(b.groups).reduce((s, g) => s + g.tokens, 0)).toBe(tokens(b));
     }
-    expect(models["gemma4|nan"]).toBe(120);
-    expect(Object.keys(models)).toHaveLength(2);
-    const nanOnly = (await db.getChartData(period, "nan")).flatMap((b) => Object.keys(b.models));
-    expect(new Set(nanOnly)).toEqual(new Set(["gemma4|nan"]));
+    expect(data.totals).toMatchObject({ requests: 3, cached: 240, cacheWrite: 50 });
+    expect(data.breakdown.map((g) => g.key).sort()).toEqual(["claude-sonnet-4-6|anthropic", "gemma4|nan"]);
+    const nanOnly = (await series(period, { provider: "nan" })).breakdown.map((g) => g.key);
+    expect(nanOnly).toEqual(["gemma4|nan"]);
   });
 
   it("recent requests are newest first with cache read/write and server clock", async () => {
@@ -83,8 +84,7 @@ describe("usage provider filter", () => {
     expect(a.totalRequests).toBe(1);
     expect(a.totalPromptTokens).toBe(100);
     expect(Object.values(a.byAccount).map((r) => r.connectionId)).toEqual(["acct-a"]);
-    const sum = (rows) => rows.reduce((s, r) => s + r.tokens, 0);
-    expect(sum(await db.getChartData(period, "nan", "acct-b"))).toBe(10);
+    expect(tokens((await series(period, { provider: "nan", connectionId: "acct-b" })).totals)).toBe(10);
   });
 });
 

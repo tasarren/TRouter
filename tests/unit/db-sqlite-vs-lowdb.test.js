@@ -370,16 +370,14 @@ describe("DB SQLite layer — public API parity", () => {
     expect((await sqliteDb.getPricing()).openai?.["gpt-test"]).toBeUndefined();
   });
 
-  it("getChartData: 24h buckets", async () => {
-    const data = await sqliteDb.getChartData("24h");
-    expect(data).toHaveLength(24);
-    expect(data[0]).toHaveProperty("label");
-    expect(data[0]).toHaveProperty("tokens");
-    expect(data[0]).toHaveProperty("cost");
+  it("getUsageSeries: 24h hourly buckets", async () => {
+    const data = await sqliteDb.getUsageSeries({ ...sqliteDb.resolveRange("24h"), bucketMs: 3600000 });
+    expect(data.buckets).toHaveLength(24);
+    expect(data.buckets[0]).toMatchObject({ requests: expect.any(Number), input: expect.any(Number), cost: expect.any(Number) });
   });
 
-  it("getChartData: 7d buckets", async () => {
-    const data = await sqliteDb.getChartData("7d");
-    expect(data).toHaveLength(7);
+  it("getUsageSeries: 7d daily buckets", async () => {
+    const data = await sqliteDb.getUsageSeries({ ...sqliteDb.resolveRange("7d"), bucketMs: 86400000 });
+    expect(data.buckets).toHaveLength(7);
   });
 });
