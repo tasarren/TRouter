@@ -103,3 +103,23 @@ describe("reset-first in getProviderCredentials", () => {
     expect((await auth.getProviderCredentials("claude", null, "m", { sessionKey: "s1" })).connectionName).toBe("FiveDays");
   });
 });
+
+describe("quota tracker expiring-first sort", () => {
+  it("orders like reset-first: score desc, unscored next, exhausted last", async () => {
+    const { sortVisibleConnections } = await import("@/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js");
+    const conns = [
+      { id: "five", provider: "claude", name: "FiveDays" },
+      { id: "dead", provider: "claude", name: "Dead" },
+      { id: "none", provider: "claude", name: "NoData" },
+      { id: "two", provider: "claude", name: "TwoDays" },
+    ];
+    const quotaData = {
+      five: { quotas: [{ resetAt: new Date(Date.now() + 3600_000).toISOString() }], raw: { routing: { exhausted: false, score: 0.004 } } },
+      dead: { quotas: [], raw: { routing: { exhausted: true, score: 0 } } },
+      none: { quotas: [], raw: {} },
+      two: { quotas: [], raw: { routing: { exhausted: false, score: 0.012 } } },
+    };
+    const order = sortVisibleConnections(conns, quotaData, true, "claude", "default").map((c) => c.id);
+    expect(order).toEqual(["two", "five", "none", "dead"]);
+  });
+});

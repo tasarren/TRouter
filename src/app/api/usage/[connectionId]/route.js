@@ -3,7 +3,7 @@ import "open-sse/index.js";
 
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { getUsageForProvider } from "open-sse/services/usage.js";
-import { recordQuotaUsage } from "open-sse/services/quotaSnapshot.js";
+import { recordQuotaUsage, quotaScore } from "open-sse/services/quotaSnapshot.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
 import { getExecutor } from "open-sse/executors/index.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
@@ -197,7 +197,8 @@ export async function GET(request, { params }) {
     }
 
     recordQuotaUsage(connection.provider, connection.id, usage);
-    return Response.json(usage);
+    // Same waste score the reset-first strategy routes by, so the tracker can sort like routing.
+    return Response.json(usage && typeof usage === "object" ? { ...usage, routing: quotaScore(connection.id) } : usage);
   } catch (error) {
     const provider = connection?.provider ?? "unknown";
     console.warn(`[Usage] ${provider}: ${error.message}`);

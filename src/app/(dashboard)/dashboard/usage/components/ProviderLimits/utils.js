@@ -84,7 +84,21 @@ export function sortVisibleConnections(
       : Number.POSITIVE_INFINITY;
   };
 
+  // Same order as the reset-first strategy: highest waste score first (quota that resets
+  // soon and is still unused), exhausted accounts last, accounts without a score after
+  // scored ones by earliest reset.
+  const rank = (connection) => {
+    const routing = quotaData[connection.id]?.raw?.routing;
+    if (routing?.exhausted) return { group: 2, score: 0 };
+    if (typeof routing?.score === "number") return { group: 0, score: routing.score };
+    return { group: 1, score: 0 };
+  };
+
   return [...connections].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra.group !== rb.group) return ra.group - rb.group;
+    if (rb.score !== ra.score) return rb.score - ra.score;
     const expiryDiff = getEarliestResetTime(a) - getEarliestResetTime(b);
     if (expiryDiff !== 0) return expiryDiff;
     return (
