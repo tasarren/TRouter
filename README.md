@@ -43,8 +43,10 @@ You need Docker with Compose. Three commands:
 ```bash
 git clone https://github.com/tasarren/TRouter.git trouter && cd trouter
 cp .env.example .env        # change the four secrets at the top
-docker compose up -d --build
+docker compose up -d        # pulls ghcr.io/tasarren/trouter:latest
 ```
+
+To build from source instead, run `docker compose up -d --build`. Pin a version with `TROUTER_VERSION=0.1.0` in `.env`.
 
 Open http://localhost:20128/dashboard and log in with `INITIAL_PASSWORD`. Data stays in the `trouter-data` volume. Updates, backups, HTTPS and Headroom: [DOCKER.md](DOCKER.md).
 

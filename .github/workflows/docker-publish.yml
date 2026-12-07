@@ -23,9 +23,6 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
-env:
-  DOCKERHUB_IMAGE: decolua/9router
-
 jobs:
   prepare:
     name: Validate release
@@ -38,7 +35,6 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
       commit: ${{ steps.release.outputs.commit }}
-      publish_dockerhub: ${{ steps.release.outputs.publish_dockerhub }}
       promote_latest: ${{ steps.release.outputs.promote_latest }}
       ghcr_image: ${{ steps.release.outputs.ghcr_image }}
 
@@ -91,20 +87,13 @@ jobs:
           }
 
           const rootVersion = require("./package.json").version;
-          const cliVersion = require("./cli/package.json").version;
-
+          // cli/ is the upstream npm launcher; TRouter only versions the root package.
           if (rootVersion !== version) {
             console.error(`package.json version ${rootVersion} does not match tag ${tag}`);
             process.exit(1);
           }
 
-          if (cliVersion !== version) {
-            console.error(`cli/package.json version ${cliVersion} does not match tag ${tag}`);
-            process.exit(1);
-          }
-
           const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-          const publishDockerHub = process.env.REPOSITORY === "decolua/9router";
           const ghcrImage = `ghcr.io/${process.env.REPOSITORY.toLowerCase()}`;
           const isPrerelease = version.includes("-");
           const promoteLatest = (process.env.EVENT_NAME === "push" && !isPrerelease)
@@ -114,7 +103,6 @@ jobs:
           fs.appendFileSync(output, `tag=${tag}\n`);
           fs.appendFileSync(output, `version=${version}\n`);
           fs.appendFileSync(output, `commit=${commit}\n`);
-          fs.appendFileSync(output, `publish_dockerhub=${publishDockerHub}\n`);
           fs.appendFileSync(output, `promote_latest=${promoteLatest}\n`);
           fs.appendFileSync(output, `ghcr_image=${ghcrImage}\n`);
 
@@ -187,8 +175,8 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.commit }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
-          cache-from: type=gha,scope=9router-${{ matrix.suffix }}
-          cache-to: type=gha,mode=max,scope=9router-${{ matrix.suffix }}
+          cache-from: type=gha,scope=trouter-${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=trouter-${{ matrix.suffix }}
           provenance: false
           sbom: false
 
@@ -201,7 +189,7 @@ jobs:
           set -Eeuo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
 
-          container="9router-platform-smoke-${GITHUB_RUN_ID}-${{ matrix.suffix }}"
+          container="trouter-platform-smoke-${GITHUB_RUN_ID}-${{ matrix.suffix }}"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
 
           docker run --detach \
@@ -317,7 +305,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -Eeuo pipefail
-          container="9router-manifest-smoke-${GITHUB_RUN_ID}"
+          container="trouter-manifest-smoke-${GITHUB_RUN_ID}"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
 
           docker run --detach \
@@ -341,35 +329,6 @@ jobs:
           docker logs "$container" || true
           exit 1
 
-      - name: Log in to Docker Hub
-        if: needs.prepare.outputs.publish_dockerhub == 'true'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Publish version image to Docker Hub
-        if: needs.prepare.outputs.publish_dockerhub == 'true'
-        env:
-          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
-          GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create \
-            --tag "${DOCKERHUB_IMAGE}:${VERSION}" \
-            "${GHCR_IMAGE}:${VERSION}"
-
-          docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${VERSION}" | tee "$RUNNER_TEMP/dockerhub-version-manifest.txt"
-          docker buildx imagetools inspect --raw "${DOCKERHUB_IMAGE}:${VERSION}" > "$RUNNER_TEMP/dockerhub-version-manifest.json"
-
-          expected=$'linux/amd64\nlinux/arm64'
-          actual="$(jq -r '[.manifests[] | select(.platform != null and .platform.os != null and .platform.architecture != null) | "\(.platform.os)/\(.platform.architecture)"] | sort | .[]' "$RUNNER_TEMP/dockerhub-version-manifest.json")"
-          if [[ "$actual" != "$expected" ]]; then
-            echo "Docker Hub version manifest platforms do not match exactly:" >&2
-            printf '%s\n' "$actual" >&2
-            exit 1
-          fi
 
       - name: Record latest promotion policy
         env:
@@ -387,9 +346,7 @@ jobs:
       - name: Promote verified version to latest
         if: needs.prepare.outputs.promote_latest == 'true'
         env:
-          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
-          PUBLISH_DOCKERHUB: ${{ needs.prepare.outputs.publish_dockerhub }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
@@ -398,11 +355,6 @@ jobs:
             --tag "${GHCR_IMAGE}:latest" \
             "${GHCR_IMAGE}:${VERSION}"
 
-          if [[ "$PUBLISH_DOCKERHUB" == "true" ]]; then
-            docker buildx imagetools create \
-              --tag "${DOCKERHUB_IMAGE}:latest" \
-              "${GHCR_IMAGE}:${VERSION}"
-          fi
 
           docker buildx imagetools inspect "${GHCR_IMAGE}:latest" | tee "$RUNNER_TEMP/ghcr-latest-manifest.txt"
           docker buildx imagetools inspect --raw "${GHCR_IMAGE}:latest" > "$RUNNER_TEMP/ghcr-latest-manifest.json"
@@ -415,23 +367,9 @@ jobs:
             exit 1
           fi
 
-          if [[ "$PUBLISH_DOCKERHUB" == "true" ]]; then
-            docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:latest" | tee "$RUNNER_TEMP/dockerhub-latest-manifest.txt"
-            docker buildx imagetools inspect --raw "${DOCKERHUB_IMAGE}:latest" > "$RUNNER_TEMP/dockerhub-latest-manifest.json"
-            actual="$(jq -r '[.manifests[] | select(.platform != null and .platform.os != null and .platform.architecture != null) | "\(.platform.os)/\(.platform.architecture)"] | sort | .[]' "$RUNNER_TEMP/dockerhub-latest-manifest.json")"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "Docker Hub latest manifest platforms do not match exactly:" >&2
-              printf '%s\n' "$actual" >&2
-              exit 1
-            fi
-          fi
 
           {
             echo "### Published Docker images"
             echo "- GHCR: \`${GHCR_IMAGE}:${VERSION}\`"
             echo "- GHCR latest: \`${GHCR_IMAGE}:latest\`"
-            if [[ "$PUBLISH_DOCKERHUB" == "true" ]]; then
-              echo "- Docker Hub: \`${DOCKERHUB_IMAGE}:${VERSION}\`"
-              echo "- Docker Hub latest: \`${DOCKERHUB_IMAGE}:latest\`"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"

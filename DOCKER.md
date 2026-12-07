@@ -7,7 +7,7 @@ TRouter ships a `Dockerfile` and a `docker-compose.yml`. There is no published T
 ```bash
 git clone https://github.com/tasarren/TRouter.git trouter && cd trouter
 cp .env.example .env        # change INITIAL_PASSWORD, JWT_SECRET, API_KEY_SECRET, MACHINE_ID_SALT
-docker compose up -d --build
+docker compose up -d        # or: docker compose up -d --build
 ```
 
 Open http://localhost:20128/dashboard and log in with `INITIAL_PASSWORD`.
@@ -45,9 +45,11 @@ Restore: stop TRouter, extract the archive into the volume, start TRouter.
 ## Update
 
 ```bash
-git pull
-docker compose up -d --build
+git pull                    # new compose file and docs
+docker compose pull && docker compose up -d
 ```
+
+If you build from source, use `docker compose up -d --build` after `git pull`.
 
 Schema migrations run at startup and write a backup to `db/backups/` first.
 
@@ -93,10 +95,11 @@ Then in the dashboard open **Token Saver → Headroom**, check that the URL is `
 ## Plain `docker run`
 
 ```bash
-docker build -t trouter:local .
 docker run -d --name trouter --restart unless-stopped -p 20128:20128 \
-  --env-file .env -e DATA_DIR=/app/data -v trouter-data:/app/data trouter:local
+  --env-file .env -e DATA_DIR=/app/data -v trouter-data:/app/data ghcr.io/tasarren/trouter:latest
 ```
+
+Images are published to `ghcr.io/tasarren/trouter` for `linux/amd64` and `linux/arm64` on every `v*` tag (`:<version>` and `:latest`). To build your own: `docker build -t trouter:local .`
 
 ## Build options
 

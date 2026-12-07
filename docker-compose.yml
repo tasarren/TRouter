@@ -1,12 +1,13 @@
 # TRouter with Docker Compose.
 #   cp .env.example .env    # set the secrets first
-#   docker compose up -d --build
+#   docker compose up -d            # pulls ghcr.io/tasarren/trouter
+#   docker compose up -d --build    # or builds from this checkout
 # Dashboard: http://localhost:20128/dashboard
 # Optional Headroom sidecar: docker compose --profile headroom up -d
 services:
   trouter:
     build: .
-    image: trouter:local
+    image: ghcr.io/tasarren/trouter:${TROUTER_VERSION:-latest}
     container_name: trouter
     restart: unless-stopped
     ports:
