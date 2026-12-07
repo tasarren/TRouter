@@ -1,6 +1,12 @@
 "use client";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
+const START = `git clone https://github.com/tasarren/TRouter.git
+cd TRouter
+cp .env.example .env
+# Set your secrets in .env before starting.
+docker compose up -d`;
+
 export default function GetStarted() {
   const { copied, copy } = useCopyToClipboard();
 
@@ -14,17 +20,17 @@ export default function GetStarted() {
         <div className="flex flex-col lg:flex-row gap-16 items-start">
           {/* Left: Steps */}
           <div className="flex-1">
-            <h2 className="text-3xl md:text-4xl font-bold mb-6">Get Started in 30 Seconds</h2>
+            <h2 className="text-3xl md:text-4xl font-bold mb-6">Get Started with Docker</h2>
             <p className="text-gray-400 text-lg mb-8">
-              Install 9Router, configure your providers via web dashboard, and start routing AI requests.
+              Install TRouter, connect your providers in the dashboard, and route requests through one endpoint.
             </p>
             
             <div className="flex flex-col gap-6">
               <div className="flex gap-4">
                 <div className="flex-none w-8 h-8 rounded-full bg-[#f97815]/20 text-[#f97815] flex items-center justify-center font-bold">1</div>
                 <div>
-                  <h4 className="font-bold text-lg">Install 9Router</h4>
-                  <p className="text-sm text-gray-500 mt-1">Run npx command to start the server instantly</p>
+                  <h4 className="font-bold text-lg">Install TRouter</h4>
+                  <p className="text-sm text-gray-500 mt-1">Clone the repo, set your secrets in .env, then start with Docker Compose.</p>
                 </div>
               </div>
               
@@ -40,7 +46,7 @@ export default function GetStarted() {
                 <div className="flex-none w-8 h-8 rounded-full bg-[#f97815]/20 text-[#f97815] flex items-center justify-center font-bold">3</div>
                 <div>
                   <h4 className="font-bold text-lg">Route Requests</h4>
-                  <p className="text-sm text-gray-500 mt-1">Point your CLI tools to http://localhost:20128</p>
+                  <p className="text-sm text-gray-500 mt-1">Point your client to http://localhost:20128/v1.</p>
                 </div>
               </div>
             </div>
@@ -59,33 +65,10 @@ export default function GetStarted() {
               
               {/* Terminal content */}
               <div className="p-6 font-mono text-sm leading-relaxed overflow-x-auto">
-                <div 
-                  className="flex items-center gap-2 mb-4 group cursor-pointer"
-                  onClick={() => handleCopy("npx 9router")}
-                >
-                  <span className="text-green-400">$</span>
-                  <span className="text-white">npx 9router</span>
-                  <span className="ml-auto text-gray-500 text-xs opacity-0 group-hover:opacity-100">
-                    {copied === "landing" ? "✓ Copied" : "Copy"}
-                  </span>
-                </div>
-                
-                <div className="text-gray-400 mb-6">
-                  <span className="text-[#f97815]">&gt;</span> Starting 9Router...<br/>
-                  <span className="text-[#f97815]">&gt;</span> Server running on <span className="text-blue-400">http://localhost:20128</span><br/>
-                  <span className="text-[#f97815]">&gt;</span> Dashboard: <span className="text-blue-400">http://localhost:20128/dashboard</span><br/>
-                  <span className="text-green-400">&gt;</span> Ready to route! ✓
-                </div>
-                
-                <div className="text-xs text-gray-500 mb-2 border-t border-gray-700 pt-4">
-                  📝 Configure providers in dashboard or use environment variables
-                </div>
-                
-                <div className="text-gray-400 text-xs">
-                  <span className="text-purple-400">Data Location:</span><br/>
-                  <span className="text-gray-500">  macOS/Linux:</span> ~/.9router/db/data.sqlite<br/>
-                  <span className="text-gray-500">  Windows:</span> %APPDATA%/9router/db/data.sqlite
-                </div>
+                <button type="button" className="mb-3 text-xs text-gray-300 hover:text-white" onClick={() => handleCopy(START)}>
+                  {copied === "landing" ? "Copied" : "Copy commands"}
+                </button>
+                <pre><code>{START}</code></pre>
               </div>
             </div>
           </div>

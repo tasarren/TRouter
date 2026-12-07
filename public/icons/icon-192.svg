@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="24" fill="#0a0a0a"/>
-  <text x="96" y="120" font-family="Arial, sans-serif" font-size="80" font-weight="bold" fill="#ffffff" text-anchor="middle">TR</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="orange" x2="1" y2="1">
+      <stop stop-color="#d9480f"/>
+      <stop offset="1" stop-color="#9a3412"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#orange)"/>
+  <path d="M17 21h30M32 21v24" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="17" cy="21" r="5" fill="#fff"/>
+  <circle cx="47" cy="21" r="5" fill="#fff"/>
+  <circle cx="32" cy="45" r="6" fill="#fed7aa"/>
 </svg>

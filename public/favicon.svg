@@ -1,10 +1,13 @@
-<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="32" height="32" rx="6" fill="url(#gradient)"/>
-  <text x="16" y="24" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="white" text-anchor="middle">T</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#f97815"/>
-      <stop offset="1" stop-color="#c2590a"/>
+    <linearGradient id="orange" x2="1" y2="1">
+      <stop stop-color="#d9480f"/>
+      <stop offset="1" stop-color="#9a3412"/>
     </linearGradient>
   </defs>
+  <rect width="64" height="64" rx="14" fill="url(#orange)"/>
+  <path d="M17 21h30M32 21v24" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="17" cy="21" r="5" fill="#fff"/>
+  <circle cx="47" cy="21" r="5" fill="#fff"/>
+  <circle cx="32" cy="45" r="6" fill="#fed7aa"/>
 </svg>

@@ -112,7 +112,7 @@ function RouterNode({ data }) {
 
       <img
         src="/favicon.svg"
-        alt="TRouter"
+        alt=""
         className={`w-6 h-6 mr-2 ${powering ? "topology-router-icon" : ""}`}
         loading="lazy"
         decoding="async"

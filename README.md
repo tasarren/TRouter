@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./images/9router.png?1" alt="TRouter dashboard" width="800"/>
+  <img src="./public/favicon.svg" alt="" width="88"/>
 
   # TRouter
 
