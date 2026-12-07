@@ -1,3 +1,19 @@
+# v0.1.1 (2026-12-07) — TRouter
+
+## Changed
+
+- Use the new TRouter mark in the dashboard sidebar, sign-in screen, landing page, and app icons.
+- Rename agent skills to `trouter` and `trouter-*`. Reinstall any skills that still use the old names or URLs.
+- Split the Docker build, Compose, Swarm, Headroom, and Traefik files. The [Docker guide](./docker/README.md) explains how to select files, configure `.env`, and back up your data.
+- Add an install guide for AI agents and rewrite the Spanish README in natural es-ES.
+- Limit the Docker build context to application inputs and simplify Git ignore rules.
+
+## Upgrade
+
+If you already run TRouter on Docker, keep your data volume and `.env`. Set `COMPOSE_FILE=docker/compose.yaml` in `.env` if you still use the old root Compose file. If you use Headroom or Traefik, see the [Docker guide](./docker/README.md) for the new add-on files. Set `TROUTER_VERSION=0.1.1` to pin this release, then follow the [update instructions](./docker/README.md#update).
+
+Full diff: [v0.1.0…v0.1.1](https://github.com/tasarren/TRouter/compare/v0.1.0...v0.1.1).
+
 # v0.1.0 (2026-12-06) — TRouter
 
 TRouter 0.1.0 is the first release of our fork of [9Router](https://github.com/decolua/9router), based on 9Router 0.5.119. TRouter uses its own version numbers from this release onward.
