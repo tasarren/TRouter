@@ -1,32 +1,27 @@
-# VCS
-.git
+# Default-deny: send only inputs used by the dashboard Dockerfile.
+**
+
+# Dependencies, build configuration, server entry point and postbuild hook
+!package.json
+!jsconfig.json
+!next.config.mjs
+!postcss.config.mjs
+!custom-server.js
+!scripts/copy-standalone-assets.mjs
+
+# Application, routing engine and static assets
+!src/**/*.js
+!src/**/*.css
+!src/app/favicon.ico
+!open-sse/**/*.js
+!open-sse/lib/deepseek-pow-worker.mjs
+!public/**/*.js
+!public/**/*.json
+!public/**/*.png
+!public/**/*.svg
+
+# Never reopen local files inside a source tree.
+**/.env*
 **/.git
-
-# Editor
-.vscode
-**/.vscode
-
-# Dependencies and build output
-node_modules
-.next
-out
-build
-dist
-coverage
-
-# Runtime data and logs
-data
-logs
-
-# Local env files (inject at runtime via --env-file or -e)
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
-# Debug logs
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
+**/.orchestrator
+**/node_modules
