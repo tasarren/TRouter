@@ -52,7 +52,7 @@ TRouter 0.1.0 is the first release of our fork of [9Router](https://github.com/d
 
 ### Setup and branding
 
-- The Docker Compose quick start builds TRouter from source. [DOCKER.md](./DOCKER.md) covers setup, updates, backups and HTTPS.
+- The Docker Compose quick start builds TRouter from source. [docker/README.md](./docker/README.md) covers setup, updates, backups and HTTPS.
 - The dashboard uses the TRouter name and icons. The README is available in English and Spanish; other README translations were removed.
 
 ## Upgrading from 9Router

@@ -1,5 +1,5 @@
 # Publish TRouter through Traefik over HTTPS. Add it last, after compose.yaml or swarm.compose.yaml:
-#   docker compose -f docker/compose.yaml -f docker/traefik.compose.yaml up -d
+#   COMPOSE_FILE=docker/compose.yaml:docker/traefik.compose.yaml   (in .env)
 # Set in .env: TRAEFIK_HOST, and if they differ from the defaults TRAEFIK_NETWORK (traefik),
 # TRAEFIK_ENTRYPOINT (websecure), TRAEFIK_CERTRESOLVER (letsencrypt). Also BASE_URL,
 # NEXT_PUBLIC_BASE_URL (https://<host>) and AUTH_COOKIE_SECURE=true.

@@ -18,6 +18,8 @@
   [Cómo empezar](#cómo-empezar) • [Configuración](#configuración) • [Qué trae](#qué-trae) • [Combos](#combos) • [Cuentas](#cuentas) • [Stats de uso](#stats-de-uso) • [Cabeceras](#cabeceras) • [Desarrollo](#desarrollo)
 </div>
 
+> 🤖 **¿Eres un agente de IA instalando TRouter?** Sigue la [guía de instalación para agentes](#guía-de-instalación-para-agentes-de-ia). Está escrita para ti, paso a paso.
+
 ---
 
 ## Qué es
@@ -46,16 +48,13 @@ cp .env.example .env        # cambia los cuatro secretos de arriba
 docker compose up -d        # se baja ghcr.io/tasarren/trouter:latest
 ```
 
-¿Prefieres compilarlo tú? `docker compose up -d --build`. Si quieres quedarte en una versión concreta, pon `TROUTER_VERSION=0.1.0` en el `.env`. El `.env` ya le dice a Compose que use `docker/compose.yaml`, y en `docker/` tienes también lo de Headroom, Traefik y Swarm.
-
-Entra en http://localhost:20128/dashboard con tu `INITIAL_PASSWORD`. Los datos van al volumen `trouter-data`. Para actualizar, hacer backups, poner HTTPS, montarlo con Traefik o en Swarm, o usar Headroom, échale un ojo a [DOCKER.md](../DOCKER.md).
-
-### Primeros pasos en el panel
+Luego entra en http://localhost:20128/dashboard con tu `INITIAL_PASSWORD` y:
 
 1. **Providers**: conecta tus cuentas (login con OAuth o API key).
-2. **Endpoint & Key**: crea una API key y activa **Require API key**.
-3. **Combo & Vision Adapter** (opcional): junta varios modelos en un combo, por ejemplo `Senior`.
-4. **Settings → Routing Strategy** (opcional): decide cómo se reparten las cuentas.
+2. **Endpoint & Key**: crea una API key.
+3. Apunta tu cliente a `http://localhost:20128/v1` con esa key (mira abajo).
+
+Y listo. HTTPS, Traefik, Headroom, Swarm, backups, actualizaciones y todas las variables del `.env`: **[docker/README.es-ES.md](../docker/README.es-ES.md)**.
 
 ### Conecta tu cliente
 
@@ -84,31 +83,71 @@ curl http://localhost:20128/v1/models -H "Authorization: Bearer <tu API key de T
 
 En **CLI Tools** tienes la config de Claude Code, Codex, OpenCode, Cline, Kilo, Droid y alguno más lista con un clic.
 
+> **Ojo con la seguridad:** cambia los cuatro secretos del `.env` antes de que TRouter se pueda alcanzar desde otra máquina, y deja activado **Endpoint & Key → Require API key** (viene activado). Si no, cualquiera que llegue a la URL puede tirar de tus cuentas. En la base de datos están tus tokens OAuth y tus API keys, así que protege el volumen y sus backups.
+
 ## Configuración
 
 La config sale de dos sitios:
 
-- **`.env`**: secretos y ajustes del servidor. Se leen al arrancar, así que reinicia después de tocarlos (`docker compose up -d`).
+- **`.env`**: secretos y ajustes del servidor. Se leen al arrancar, así que vuelve a lanzar `docker compose up -d` después de tocarlos. Todas las variables están explicadas en [docker/README.es-ES.md](../docker/README.es-ES.md#configurar-el-env).
 - **El panel**: proveedores, cuentas, combos, API keys y enrutado. Se guarda en la base de datos y se aplica al momento.
 
-| Variable | Por defecto | Para qué sirve |
-|---|---|---|
-| `INITIAL_PASSWORD` | `123456` | Contraseña del panel hasta que la cambies en Settings. |
-| `JWT_SECRET` | se genera en el volumen | Firma la cookie de sesión del panel. |
-| `API_KEY_SECRET` | valor interno | Firma las API keys de los clientes. Si lo cambias, las keys que ya tienes dejan de funcionar. |
-| `MACHINE_ID_SALT` | valor interno | Va dentro del formato de las keys. Igual que antes: si lo cambias, adiós a las keys actuales. |
-| `BASE_URL`, `NEXT_PUBLIC_BASE_URL` | `http://localhost:20128` | La URL pública que enseña el panel y que se mete en las configs que genera. |
-| `AUTH_COOKIE_SECURE` | `false` | Ponlo a `true` si lo tienes detrás de HTTPS. |
-| `ENABLE_REQUEST_LOGS` | `false` | Guarda en disco cada petición entera. Se come el disco: úsalo solo para depurar en local. |
-| `OBSERVABILITY_ENABLED` | `true` | Guarda el detalle de las últimas peticiones para **Usage → Details**. |
-| `TZ` | la del contenedor | A qué hora se cierra el día en los totales de uso. |
-| `STREAM_FIRST_CHUNK_TIMEOUT_MS` | `200000` | Cuánto espera al primer token. Súbelo si usas modelos de razonamiento lentos. |
-| `STREAM_STALL_TIMEOUT_MS` | `360000` | Cuánto espera entre token y token. |
-| `HTTPS_PROXY`, `NO_PROXY` | ninguno | Proxy de salida hacia los proveedores. Si quieres uno por cuenta, está en **Proxy Pools**. |
-| `HEADROOM_URL` | `http://localhost:8787` | Dónde está Headroom, el ahorrador de tokens. |
-| `DATA_DIR` | `/app/data` en Docker; si no, `~/.9router` | Dónde se guarda la base de datos. |
+Cosas opcionales en el panel:
 
-> **Ojo con la seguridad:** cambia los cuatro secretos antes de exponer TRouter y activa **Require API key**. Si no, cualquiera que llegue a la URL puede tirar de tus cuentas. En la base de datos están tus tokens OAuth y tus API keys, así que protege el volumen y sus backups.
+- **Combo & Vision Adapter**: junta varios modelos en un combo, por ejemplo `Senior`.
+- **Settings → Routing Strategy**: decide cómo se reparten las cuentas (mira [Cuentas](#cuentas)).
+- **Token Saver**: activa RTK, Caveman, Ponytail o Headroom.
+
+## Guía de instalación para agentes de IA
+
+Si eres un LLM o un agente y tu usuario te ha pedido instalar TRouter, sigue estos pasos en orden. Necesitas una shell con `git`, `docker` (con Compose), `curl` y `openssl`.
+
+1. **Comprueba las herramientas.** Lanza `docker compose version`. Si falla, para y pídele al usuario que instale Docker.
+2. **Bájate el código y crea el `.env`.**
+
+   ```bash
+   git clone https://github.com/tasarren/TRouter.git trouter && cd trouter
+   cp .env.example .env
+   ```
+
+3. **Pon los cuatro secretos a valores aleatorios.** Nunca dejes los de por defecto.
+
+   ```bash
+   for v in INITIAL_PASSWORD JWT_SECRET API_KEY_SECRET MACHINE_ID_SALT; do
+     sed -i.bak "s|^$v=.*|$v=$(openssl rand -hex 24)|" .env
+   done
+   rm -f .env.bak
+   ```
+
+4. **Arranca TRouter y espera a que esté healthy.**
+
+   ```bash
+   docker compose up -d
+   until curl -fsS http://localhost:20128/api/health; do sleep 2; done
+   ```
+
+5. **Crea una API key para el usuario.** Esto hace login con la contraseña nueva y llama a la API del panel. La key viene en el campo `key` del JSON de respuesta.
+
+   ```bash
+   PASS=$(grep '^INITIAL_PASSWORD=' .env | cut -d= -f2)
+   curl -fsS -c /tmp/trouter.cookies -H 'Content-Type: application/json' \
+     -d "{\"password\":\"$PASS\"}" http://localhost:20128/api/auth/login
+   curl -fsS -b /tmp/trouter.cookies -H 'Content-Type: application/json' \
+     -d '{"name":"default"}' http://localhost:20128/api/keys
+   rm -f /tmp/trouter.cookies
+   ```
+
+6. **Pásale el testigo al usuario.** Las cuentas de los providers necesitan login en el navegador (OAuth), así que las tiene que conectar él. Dile:
+   - la URL del panel `http://localhost:20128/dashboard` y la contraseña del `.env` (`INITIAL_PASSWORD`);
+   - que entre en **Providers** y conecte al menos una cuenta;
+   - la API key del paso 5 y los ajustes de [Conecta tu cliente](#conecta-tu-cliente).
+7. **Prueba un cliente** cuando el usuario tenga un provider conectado: `curl http://localhost:20128/v1/models -H "Authorization: Bearer <key>"` tiene que listar modelos.
+
+Reglas:
+
+- No hagas commit del `.env` ni enseñes los secretos a nadie más que al usuario.
+- No pongas `ENABLE_REQUEST_LOGS=true`. Llena el disco.
+- Para exponer TRouter en un dominio o con HTTPS, léete antes [docker/README.es-ES.md](../docker/README.es-ES.md) y sigue su parte de HTTPS.
 
 ### Sin Docker
 

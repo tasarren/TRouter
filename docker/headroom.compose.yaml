@@ -1,5 +1,5 @@
 # Optional Headroom token saver next to TRouter. Add it after compose.yaml or swarm.compose.yaml:
-#   docker compose -f docker/compose.yaml -f docker/headroom.compose.yaml up -d
+#   COMPOSE_FILE=docker/compose.yaml:docker/headroom.compose.yaml   (in .env)
 # Then turn it on in the dashboard: Token Saver -> Headroom.
 services:
   trouter:

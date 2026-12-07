@@ -1,8 +1,9 @@
 # Run TRouter with Docker Compose. From the repository root:
-#   cp .env.example .env
-#   docker compose -f docker/compose.yaml up -d
-# Add-ons, in this order: -f docker/headroom.compose.yaml -f docker/traefik.compose.yaml
-# Or list them once in .env: COMPOSE_FILE=docker/compose.yaml:docker/traefik.compose.yaml
+#   cp .env.example .env    # sets COMPOSE_FILE=docker/compose.yaml
+#   docker compose up -d
+# Add-ons: append them to COMPOSE_FILE in .env, in this order: headroom, traefik.
+# With -f instead of COMPOSE_FILE, also pass --env-file .env (Compose reads .env from
+# the first file's folder otherwise). Full guide: docker/README.md
 name: trouter
 
 include:
@@ -14,7 +15,8 @@ services:
     ports:
       - "${TROUTER_PORT:-20128}:20128"
     env_file:
-      - ../.env
+      - path: ../.env
+        required: false # a parent project can set its own env_file
     environment:
       DATA_DIR: /app/data
     volumes:
