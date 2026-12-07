@@ -138,18 +138,21 @@ All state lives in the `trouter-data` volume, mounted at `/app/data`:
 
 > **Security:** the database holds your OAuth tokens and provider API keys. Protect the volume and every backup like a password file.
 
-Back up while TRouter runs:
+Stop TRouter before archiving the volume. Copying a live SQLite database and its journal separately can produce an inconsistent backup.
 
 ```bash
-docker run --rm -v trouter-data:/data -v "$PWD":/out alpine \
-  tar czf /out/trouter-data-$(date +%F).tgz -C /data .
+docker compose stop trouter
+umask 077
+docker run --rm -v trouter-data:/data:ro alpine tar czf - -C /data . \
+  > "trouter-data-$(date +%F).tgz"
+docker compose start trouter
 ```
 
 Restore:
 
 1. Stop TRouter: `docker compose down`.
-2. Extract the archive into the volume:
-   `docker run --rm -v trouter-data:/data -v "$PWD":/in alpine tar xzf /in/trouter-data-<date>.tgz -C /data`
+2. Extract the archive into an **empty** volume. Keep the existing volume as a rollback copy; do not overwrite a database or leave stale SQLite journal files beside it. Point your Compose override at the new volume before starting.
+   `docker run --rm -i -v trouter-restored-data:/data alpine tar xzf - -C /data < trouter-data-YYYY-MM-DD.tgz`
 3. Start TRouter: `docker compose up -d`.
 
 ## Update
@@ -243,7 +246,12 @@ networks:
     external: true
 ```
 
-For Swarm, add a second file that includes `trouter/docker/swarm.compose.yaml` and adds your placement constraints. Check the result with `docker compose -f trouter.compose.yaml config`.
+For Swarm, pass the shared Swarm override as a second `-f` file, then pass your own placement and resource overrides last. Check the rendered result without printing environment values:
+
+```bash
+docker compose -f trouter.compose.yaml -f trouter/docker/swarm.compose.yaml \
+  -f trouter.swarm.yaml config --quiet
+```
 
 ## Plain `docker run`
 

@@ -138,18 +138,21 @@ Todo se guarda en el volumen `trouter-data`, montado en `/app/data`:
 
 > **Seguridad:** la base de datos lleva tus tokens OAuth y las API keys de los providers. Trata el volumen y cada backup como un fichero de contraseñas.
 
-Backup en caliente:
+Para TRouter antes de hacer el backup del volumen. Si copias por separado la base de datos SQLite y su journal mientras se está usando, el backup puede quedar inconsistente.
 
 ```bash
-docker run --rm -v trouter-data:/data -v "$PWD":/out alpine \
-  tar czf /out/trouter-data-$(date +%F).tgz -C /data .
+docker compose stop trouter
+umask 077
+docker run --rm -v trouter-data:/data:ro alpine tar czf - -C /data . \
+  > "trouter-data-$(date +%F).tgz"
+docker compose start trouter
 ```
 
 Para restaurar:
 
 1. Para TRouter: `docker compose down`.
-2. Descomprime el backup en el volumen:
-   `docker run --rm -v trouter-data:/data -v "$PWD":/in alpine tar xzf /in/trouter-data-<fecha>.tgz -C /data`
+2. Descomprime el backup en un volumen **vacío**. Conserva el anterior por si tienes que dar marcha atrás: no sobrescribas la base de datos ni dejes sus journals viejos junto a la copia. Apunta tu override de Compose al volumen nuevo antes de arrancar.
+   `docker run --rm -i -v trouter-restored-data:/data alpine tar xzf - -C /data < trouter-data-AAAA-MM-DD.tgz`
 3. Arráncalo: `docker compose up -d`.
 
 ## Actualizar
@@ -243,7 +246,12 @@ networks:
     external: true
 ```
 
-Para Swarm, añade otro fichero que incluya `trouter/docker/swarm.compose.yaml` y tus restricciones de placement. Revisa el resultado con `docker compose -f trouter.compose.yaml config`.
+Para Swarm, pasa el override compartido como segundo fichero `-f` y deja para el final tu override con las restricciones de placement y los recursos. Valida el resultado sin mostrar los valores de entorno:
+
+```bash
+docker compose -f trouter.compose.yaml -f trouter/docker/swarm.compose.yaml \
+  -f trouter.swarm.yaml config --quiet
+```
 
 ## `docker run` a pelo
 
