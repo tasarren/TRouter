@@ -1,0 +1,19 @@
+# gitleaks config: default rules, plus a Google OAuth client secret rule (GitHub push
+# protection flags these, the default gitleaks rules do not).
+# Allowed for every rule: only the two public installed-app clients shipped by Google
+# Antigravity and Gemini CLI (same values as upstream 9router). Any other GOCSPX- fails.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "google-oauth-client-secret"
+description = "Google OAuth client secret"
+regex = '''GOCSPX-[A-Za-z0-9_-]{28}'''
+keywords = ["gocspx-"]
+
+[[allowlists]]
+description = "Public Antigravity and Gemini CLI OAuth clients"
+regexes = [
+  '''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''',
+  '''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''',
+]
