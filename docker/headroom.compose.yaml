@@ -1,0 +1,23 @@
+# Optional Headroom token saver next to TRouter. Add it after compose.yaml or swarm.compose.yaml:
+#   docker compose -f docker/compose.yaml -f docker/headroom.compose.yaml up -d
+# Then turn it on in the dashboard: Token Saver -> Headroom.
+services:
+  trouter:
+    environment:
+      HEADROOM_URL: http://headroom:8787
+
+  headroom:
+    image: ${HEADROOM_IMAGE:-ghcr.io/headroomlabs-ai/headroom:latest}
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "4", -o, /dev/null, "http://127.0.0.1:8787/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    volumes:
+      - headroom-data:/home/nonroot/.headroom
+
+volumes:
+  headroom-data:
+    name: headroom-data

@@ -1,0 +1,27 @@
+# Run TRouter as a Docker Swarm stack. `docker stack deploy` does not read `include`,
+# so render the files with Compose first. From the repository root:
+#   docker compose -f docker/swarm.compose.yaml config | sed '/^name:/d' \
+#     | docker stack deploy --detach=false -c - trouter
+# Add-ons go after this file: -f docker/headroom.compose.yaml -f docker/traefik.compose.yaml
+# The rendered config holds the .env values: pipe it, do not save it.
+name: trouter
+
+include:
+  - ./compose.yaml # which includes ../compose.yaml (image)
+
+services:
+  trouter:
+    build: !reset null # Swarm pulls the image; build it with ../compose.yaml first
+    restart: !reset null
+    stop_grace_period: 11m # let long streams finish during an update
+    deploy:
+      replicas: 1 # the SQLite volume is local: one task, one node
+      update_config:
+        order: start-first
+        failure_action: rollback
+        monitor: 60s
+      rollback_config:
+        order: start-first
+      restart_policy:
+        condition: any
+        delay: 5s

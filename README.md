@@ -46,9 +46,9 @@ cp .env.example .env        # change the four secrets at the top
 docker compose up -d        # pulls ghcr.io/tasarren/trouter:latest
 ```
 
-To build from source instead, run `docker compose up -d --build`. Pin a version with `TROUTER_VERSION=0.1.0` in `.env`.
+To build from source instead, run `docker compose up -d --build`. Pin a version with `TROUTER_VERSION=0.1.0` in `.env`. `.env` points Compose at `docker/compose.yaml`; Headroom, Traefik and Swarm files are in `docker/` too.
 
-Open http://localhost:20128/dashboard and log in with `INITIAL_PASSWORD`. Data stays in the `trouter-data` volume. Updates, backups, HTTPS and Headroom: [DOCKER.md](DOCKER.md).
+Open http://localhost:20128/dashboard and log in with `INITIAL_PASSWORD`. Data stays in the `trouter-data` volume. Updates, backups, HTTPS, Traefik, Swarm and Headroom: [DOCKER.md](DOCKER.md).
 
 ### First setup in the dashboard
 

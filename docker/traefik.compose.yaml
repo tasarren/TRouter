@@ -1,0 +1,33 @@
+# Publish TRouter through Traefik over HTTPS. Add it last, after compose.yaml or swarm.compose.yaml:
+#   docker compose -f docker/compose.yaml -f docker/traefik.compose.yaml up -d
+# Set in .env: TRAEFIK_HOST, and if they differ from the defaults TRAEFIK_NETWORK (traefik),
+# TRAEFIK_ENTRYPOINT (websecure), TRAEFIK_CERTRESOLVER (letsencrypt). Also BASE_URL,
+# NEXT_PUBLIC_BASE_URL (https://<host>) and AUTH_COOKIE_SECURE=true.
+# `labels` are for Compose (Traefik docker provider), `deploy.labels` for Swarm (swarm provider).
+# If one Traefik runs both providers on a Swarm node, it sees the container labels too.
+x-traefik-router: &router
+  traefik.enable: "true"
+  traefik.http.routers.trouter.rule: Host(`${TRAEFIK_HOST:?set TRAEFIK_HOST in .env}`)
+  traefik.http.routers.trouter.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+  traefik.http.routers.trouter.tls: "true"
+  traefik.http.routers.trouter.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+  traefik.http.services.trouter.loadbalancer.server.port: "20128"
+
+services:
+  trouter:
+    ports: !reset [] # only Traefik reaches TRouter
+    networks:
+      - default
+      - traefik
+    labels:
+      <<: *router
+      traefik.docker.network: ${TRAEFIK_NETWORK:-traefik}
+    deploy:
+      labels:
+        <<: *router
+        traefik.swarm.network: ${TRAEFIK_NETWORK:-traefik}
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-traefik}
+    external: true

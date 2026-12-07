@@ -46,9 +46,9 @@ cp .env.example .env        # cambia los cuatro secretos de arriba
 docker compose up -d        # se baja ghcr.io/tasarren/trouter:latest
 ```
 
-¿Prefieres compilarlo tú? `docker compose up -d --build`. Si quieres quedarte en una versión concreta, pon `TROUTER_VERSION=0.1.0` en el `.env`.
+¿Prefieres compilarlo tú? `docker compose up -d --build`. Si quieres quedarte en una versión concreta, pon `TROUTER_VERSION=0.1.0` en el `.env`. El `.env` ya le dice a Compose que use `docker/compose.yaml`, y en `docker/` tienes también lo de Headroom, Traefik y Swarm.
 
-Entra en http://localhost:20128/dashboard con tu `INITIAL_PASSWORD`. Los datos van al volumen `trouter-data`. Para actualizar, hacer backups, poner HTTPS o usar Headroom, échale un ojo a [DOCKER.md](../DOCKER.md).
+Entra en http://localhost:20128/dashboard con tu `INITIAL_PASSWORD`. Los datos van al volumen `trouter-data`. Para actualizar, hacer backups, poner HTTPS, montarlo con Traefik o en Swarm, o usar Headroom, échale un ojo a [DOCKER.md](../DOCKER.md).
 
 ### Primeros pasos en el panel
 

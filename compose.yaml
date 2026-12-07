@@ -1,0 +1,10 @@
+# Build file only. To run TRouter use docker/compose.yaml (see DOCKER.md).
+#   docker compose build                    # builds ghcr.io/tasarren/trouter:latest locally
+#   APP_VERSION=0.1.0 docker compose build  # sets the version label
+services:
+  trouter:
+    image: ghcr.io/tasarren/trouter:${TROUTER_VERSION:-latest}
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-unknown}

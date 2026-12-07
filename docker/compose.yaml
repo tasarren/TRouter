@@ -1,0 +1,31 @@
+# Run TRouter with Docker Compose. From the repository root:
+#   cp .env.example .env
+#   docker compose -f docker/compose.yaml up -d
+# Add-ons, in this order: -f docker/headroom.compose.yaml -f docker/traefik.compose.yaml
+# Or list them once in .env: COMPOSE_FILE=docker/compose.yaml:docker/traefik.compose.yaml
+name: trouter
+
+include:
+  - ../compose.yaml # image and build
+
+services:
+  trouter:
+    restart: unless-stopped
+    ports:
+      - "${TROUTER_PORT:-20128}:20128"
+    env_file:
+      - ../.env
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - trouter-data:/app/data
+    healthcheck:
+      test: [CMD, wget, -q, -T, "4", -O, /dev/null, "http://127.0.0.1:20128/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  trouter-data:
+    name: trouter-data
