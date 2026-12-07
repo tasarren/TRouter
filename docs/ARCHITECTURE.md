@@ -1,10 +1,10 @@
-# 9Router Architecture
+# TRouter Architecture
 
-_Last updated: 2026-02-06_
+_Storage details checked against current source; other sections describe the original architecture._
 
 ## Executive Summary
 
-9Router is a local AI routing gateway and dashboard built on Next.js.
+TRouter is a local AI routing gateway and dashboard built on Next.js.
 It provides a single OpenAI-compatible endpoint (`/v1/*`) and routes traffic across multiple upstream providers with translation, fallback, token refresh, and usage tracking.
 
 Core capabilities:
@@ -52,12 +52,12 @@ flowchart LR
         BROWSER[Browser Dashboard]
     end
 
-    subgraph Router[9Router Local Process]
+    subgraph Router[TRouter Local Process]
         API[V1 Compatibility API\n/v1/*]
         DASH[Dashboard + Management API\n/api/*]
         CORE[SSE + Translation Core\nopen-sse + src/sse]
-        DB[(db.json)]
-        UDB[(usage.json + log.txt)]
+        DB[(SQLite)]
+        UDB[(Usage tables)]
     end
 
     subgraph Upstreams[Upstream Providers]
@@ -137,15 +137,14 @@ Main flow modules:
 
 Primary state DB:
 
-- `src/lib/localDb.js`
-- file: `${DATA_DIR}/db.json` (or `~/.9router/db.json` when `DATA_DIR` is unset)
+- `src/lib/db/index.js` (`src/lib/localDb.js` is a compatibility shim)
+- file: `${DATA_DIR}/db/data.sqlite`
 - entities: providerConnections, providerNodes, modelAliases, combos, apiKeys, settings, pricing
 
 Usage DB:
 
-- `src/lib/usageDb.js`
-- files: `~/.9router/usage.json`, `~/.9router/log.txt`
-- note: currently independent from `DATA_DIR`
+- `src/lib/usageDb.js` is a compatibility shim to the SQLite repositories.
+- Usage history, daily aggregates, request details and recent request logs use the same SQLite database. Recent log lines are derived from usage history.
 
 ## 4) Auth + Security Surfaces
 
@@ -377,9 +376,9 @@ erDiagram
 
 Physical storage files:
 
-- main state: `${DATA_DIR}/db.json` (or `~/.9router/db.json`)
-- usage stats: `~/.9router/usage.json`
-- request log lines: `~/.9router/log.txt`
+- state, usage history and request details: `${DATA_DIR}/db/data.sqlite`
+- legacy JSON files under `DATA_DIR` are migration inputs, not the current database.
+- `DATA_DIR` selects the storage directory; when unset, `src/lib/dataDir.js` selects a platform-specific default.
 - optional translator/request debug sessions: `<repo>/logs/...`
 
 ## Deployment Topology
@@ -391,11 +390,11 @@ flowchart LR
         Browser[Dashboard Browser]
     end
 
-    subgraph ContainerOrProcess[9Router Runtime]
+    subgraph ContainerOrProcess[TRouter Runtime]
         Next[Next.js Server\nPORT=20128]
         Core[SSE Core + Executors]
-        MainDB[(db.json)]
-        UsageDB[(usage.json/log.txt)]
+        MainDB[(SQLite)]
+        UsageDB[(Usage tables)]
     end
 
     subgraph External[External Services]
@@ -444,8 +443,8 @@ flowchart LR
 
 ### Persistence
 
-- `src/lib/localDb.js`: persistent config/state
-- `src/lib/usageDb.js`: usage history and rolling request logs
+- `src/lib/db/`: SQLite storage and repositories
+- `src/lib/localDb.js` and `src/lib/usageDb.js`: compatibility shims
 
 ## Provider Executor Coverage
 
@@ -460,7 +459,7 @@ Specialized executors:
 
 Default executor path:
 
-- all other providers (including compatible node providers) use `open-sse/executors/default.js`
+- compatible node providers use `open-sse/executors/default.js`; see `open-sse/executors/` for other specialized executors.
 
 ## Format Translation Coverage
 
@@ -507,16 +506,15 @@ Translations are selected dynamically based on source payload shape and provider
 
 ## 5) Data Integrity
 
-- DB shape migration/repair for missing keys
-- corrupt JSON reset safeguards for localDb and usageDb
+- SQLite schema migrations and legacy JSON import are handled under `src/lib/db/`.
 
 ## Observability and Operational Signals
 
 Runtime visibility sources:
 
 - console logs from `src/sse/utils/logger.js`
-- per-request usage aggregates in `usage.json`
-- textual request status log in `log.txt`
+- per-request usage history and daily aggregates in SQLite
+- recent request status lines derived from usage history
 - optional deep request/translation logs under `logs/` when `ENABLE_REQUEST_LOGS=true`
 - dashboard usage endpoints (`/api/usage/*`) for UI consumption
 
@@ -542,7 +540,7 @@ Environment variables actively used by code:
 
 ## Known Architectural Notes
 
-1. `usageDb` currently stores under `~/.9router` and does not follow `DATA_DIR`.
+1. The default data directory retains a legacy name. Set `DATA_DIR` to choose another directory.
 2. `/api/v1/route.js` returns a static model list and is not the main models source used by `/v1/models`.
 3. Request logger writes full headers/body when enabled; treat log directory as sensitive.
 4. Cloud behavior depends on correct `NEXT_PUBLIC_BASE_URL` and cloud endpoint reachability.
@@ -550,8 +548,8 @@ Environment variables actively used by code:
 
 ## Operational Verification Checklist
 
-- Build from source: `cd /root/dev/9router && npm run build`
-- Build Docker image: `cd /root/dev/9router && docker build -t 9router .`
+- From the repository root, build from source: `npm run build`
+- From the repository root, build a Docker image: `docker build -t trouter .`
 - Start service and verify:
 - `GET /api/settings`
 - `GET /api/v1/models`

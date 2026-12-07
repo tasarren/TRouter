@@ -1,6 +1,6 @@
 # Fork notes: combo routing and cache rules
 
-This page covers changes in the `tasarren/9router` fork (December 2026) that upstream 9router does not have.
+This page covers TRouter combo routing and cache changes from December 2026.
 The consumer side (OpenCode agents and DCP) is documented in `~/.config/opencode/MODEL-ROUTING.md` and
 `DCP-TUNING.md`.
 
