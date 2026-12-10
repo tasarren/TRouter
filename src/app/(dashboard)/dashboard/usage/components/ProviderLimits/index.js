@@ -357,7 +357,7 @@ export default function ProviderLimits() {
   );
 
   const handleResetCodexLimit = useCallback(
-    async (connectionId, provider) => {
+    async (connectionId, provider, grantId = null) => {
       if ((provider !== "codex" && provider !== "claude") || resettingLimitId) return;
 
       setResettingLimitId(connectionId);
@@ -368,7 +368,7 @@ export default function ProviderLimits() {
           ? await fetch(`/api/usage/${connectionId}/claude-reset`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ grantId: quotaData[connectionId]?.raw?.resetCredits?.nextGrantId }),
+            body: JSON.stringify({ grantId: grantId || quotaData[connectionId]?.raw?.resetCredits?.nextGrantId }),
           })
           : await fetch(`/api/usage/${connectionId}/codex-reset-credits`, { method: "POST" });
         const result = await response.json().catch(() => ({}));
@@ -1563,12 +1563,12 @@ export default function ProviderLimits() {
         onConfirm={async () => {
           const connection = resetConfirmState?.connection;
           if (!connection) return;
-          await handleResetCodexLimit(connection.id, connection.provider);
+          await handleResetCodexLimit(connection.id, connection.provider, resetConfirmState.grant?.id);
           setResetConfirmState(null);
         }}
         title={resetConfirmState?.connection?.provider === "claude" ? "Reset Claude limits?" : "Reset Codex limit?"}
         message={resetConfirmState?.connection?.provider === "claude"
-          ? `Refills your ${formatClaudeResetClears(quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.clears)} now for ${priv(getConnectionLabel(resetConfirmState.connection)) || "this account"} · your weekly reset day stays ${formatCreditDate(quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.weeklyResetsAt)}. This cannot be undone. Resets left: ${resetConfirmState.resetCreditCount ?? 0}.`
+          ? `${resetConfirmState.grant ? `Uses "${resetConfirmState.grant.label || resetConfirmState.grant.id}". ` : ""}Refills your ${formatClaudeResetClears(resetConfirmState.grant?.clears || quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.clears)} now for ${priv(getConnectionLabel(resetConfirmState.connection)) || "this account"} · your weekly reset day stays ${formatCreditDate(quotaData[resetConfirmState.connection.id]?.raw?.resetCredits?.weeklyResetsAt)}. This cannot be undone. Resets left: ${resetConfirmState.resetCreditCount ?? 0}.`
           : `Use 1 Codex reset credit for ${priv(getConnectionLabel(resetConfirmState?.connection || {})) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
         confirmText="Reset limit"
         cancelText="Cancel"
@@ -1623,6 +1623,7 @@ export default function ProviderLimits() {
                           <th className="px-3 py-2 font-medium">Refills</th>
                           <th className="px-3 py-2 font-medium">Use By</th>
                           <th className="px-3 py-2 font-medium">Remaining</th>
+                          <th className="px-3 py-2 font-medium"><span className="sr-only">Action</span></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1638,6 +1639,21 @@ export default function ProviderLimits() {
                             <td className="px-3 py-2 text-text-muted">{formatClaudeResetClears(grant.clears)}</td>
                             <td className="px-3 py-2 text-text-primary">{formatCreditDate(grant.endsAt)}</td>
                             <td className="whitespace-nowrap px-3 py-2 font-medium text-text-primary">{formatTimeRemaining(grant.endsAt)}</td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                disabled={!grant.usableNow || grant.resetsLeft <= 0 || Boolean(resettingLimitId)}
+                                title={grant.usableNow ? `Use this reset · refills ${formatClaudeResetClears(grant.clears)}` : `Not usable now (${claudeGrantStatus(grant)})`}
+                                onClick={() => {
+                                  const connection = resetCreditsState.connection;
+                                  setResetCreditsState(null);
+                                  setResetConfirmState({ connection, grant, resetCreditCount: resetCreditsState.data.availableCount });
+                                }}
+                                className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                Use
+                              </button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
