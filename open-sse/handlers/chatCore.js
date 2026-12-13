@@ -12,7 +12,7 @@ import { PROVIDERS } from "../config/providers.js";
 import { resolveRequestProfile } from "../providers/requestProfile.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
-import { recordQuotaHeaders } from "../services/quotaSnapshot.js";
+import { recordQuotaHeaders, formatQuotaHeader } from "../services/quotaSnapshot.js";
 import { HTTP_STATUS, TOKEN_SAVER_HEADER, LEGACY_TOKEN_SAVER_HEADER } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
@@ -501,7 +501,10 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Live quota + upstream request id for the served-by headers (credentials is the caller's object).
+  // Quota before/after this response, stored with the usage row for burn-rate analysis.
+  const quotaBefore = connectionId ? formatQuotaHeader(connectionId) : null;
   recordQuotaHeaders(provider, connectionId, providerResponse.headers);
+  const quotaMeta = connectionId ? { quotaBefore, quotaAfter: formatQuotaHeader(connectionId) } : null;
   if (credentials) credentials.upstreamRequestId = providerResponse.headers?.get?.("request-id") || providerResponse.headers?.get?.("x-oai-request-id") || providerResponse.headers?.get?.("x-request-id") || null;
 
   // Provider returned error
@@ -530,7 +533,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
   }
 
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
+  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, quotaMeta };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   const trackDone = () => trackPendingRequest(model, provider, connectionId, false);
 

@@ -276,7 +276,7 @@ export async function saveRequestUsage(entry) {
         entry.timestamp, entry.provider || null, entry.model || null,
         entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
         promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-        stringifyJson(tokens), stringifyJson({}),
+        stringifyJson(tokens), stringifyJson(entry.meta || {}),
         tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
         tokens.cache_creation_input_tokens || 0,
         tokens.reasoning_tokens || 0,
