@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import { fmtTokens } from "./UsageTable";
-import { SeriesChart, CHART_VIEWS, groupView, modelLabel, useSeries } from "./UsageChart";
+import { SeriesChart, CHART_VIEWS, groupView, modelLabel, useSeries, quotaLevelView, tokensPerPctView } from "./UsageChart";
 import RequestDetailsTab from "./RequestDetailsTab";
 import RequestsTable from "./RequestsTable";
 import { rangeParams, rangeLabel, fmtBucket, fmtCost, fmtPct, fmtDuration, cacheHitRate } from "./usageRange";
@@ -26,7 +26,11 @@ const GROUPS = [
   { value: "account", label: "Account" },
   { value: "endpoint", label: "Endpoint" },
   { value: "status", label: "Status" },
+  { value: "inputBand", label: "Input size" },
 ];
+
+const WINDOW_ORDER = ["5h", "7d", "7d_oi"];
+const sumTokens = (t) => (t ? t.uncached + t.cached + t.cacheWrite + t.output : 0);
 
 const BREAKDOWN_COLUMNS = [
   { key: "requests", label: "Requests", fmt: fmtTokens },
@@ -38,6 +42,8 @@ const BREAKDOWN_COLUMNS = [
   { key: "cacheWrite", label: "Cache write", fmt: fmtTokens },
   { key: "output", label: "Output", fmt: fmtTokens },
   { key: "cost", label: "Cost", fmt: fmtCost },
+  { key: "quota7d", label: "Quota 7d", fmt: (n) => (n ? `${(n * 100).toFixed(0)} pt` : "—"), accountOnly: true },
+  { key: "quota5h", label: "Quota 5h", fmt: (n) => (n ? `${(n * 100).toFixed(0)} pt` : "—"), accountOnly: true },
   { key: "p50", label: "p50", fmt: fmtDuration },
   { key: "p95", label: "p95", fmt: fmtDuration },
   { key: "p99", label: "p99", fmt: fmtDuration },
@@ -76,7 +82,7 @@ ChartCard.propTypes = { title: PropTypes.string.isRequired, children: PropTypes.
  * Details tab: KPIs, synced time-series charts (drag to zoom), a sortable breakdown and the
  * request list, all for one range and one set of filters.
  */
-export const EMPTY_FILTERS = { provider: "", account: "", model: "", status: "" };
+export const EMPTY_FILTERS = { provider: "", account: "", model: "", status: "", accountType: "" };
 
 export default function UsageAnalytics({ range, onRangeChange, filters, onFiltersChange }) {
   const [bucket, setBucket] = useState("");
@@ -92,6 +98,7 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
       .catch(() => {});
   }, []);
 
+  const [quotaKey, setQuotaKey] = useState("");
   const { data, loading, error } = useSeries(`/api/usage/series?${rangeParams(range, { ...filters, bucket, groupBy })}`);
 
   const setFilter = (key, value) => onFiltersChange({ ...filters, [key]: value, ...(key === "provider" ? { account: "" } : {}) });
@@ -111,14 +118,51 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
     if (groupBy === "model") return modelLabel(key, !filters.provider);
     if (groupBy === "account") return accountNames[key] || key || "—";
     if (groupBy === "status") return key === "ok" ? "OK" : `HTTP ${key}`;
+    if (groupBy === "inputBand") return key.slice(2);
     return key || "—";
   };
 
   const rows = useMemo(() => {
     if (!data) return [];
-    const withRates = data.breakdown.map((r) => ({ ...r, errorRate: r.requests ? r.errors / r.requests : null, hitRate: cacheHitRate(r) }));
+    const withRates = data.breakdown.map((r) => ({
+      ...r, errorRate: r.requests ? r.errors / r.requests : null, hitRate: cacheHitRate(r),
+      quota7d: r.quota?.["7d"] || null, quota5h: r.quota?.["5h"] || null,
+    }));
     return withRates.sort((a, b) => ((a[sort.key] ?? -1) - (b[sort.key] ?? -1)) * sort.dir);
   }, [data, sort]);
+
+  const quotaLabel = (k) => {
+    const [acc, w] = k.split("|");
+    return `${accountNames[acc] || acc.slice(0, 8)} ${w}`;
+  };
+  // Keys ordered by account then window; default nerf chart key = most quota moved.
+  const quotaKeys = useMemo(() => [...(data?.quotaKeys || [])].sort((a, b) => {
+    const [aa, aw] = a.split("|");
+    const [ba, bw] = b.split("|");
+    return aa.localeCompare(ba) || WINDOW_ORDER.indexOf(aw) - WINDOW_ORDER.indexOf(bw);
+  }), [data]);
+  const topQuotaKey = useMemo(() => {
+    const rise = {};
+    for (const b of data?.buckets || []) for (const [k, v] of Object.entries(b.quota?.rise || {})) rise[k] = (rise[k] || 0) + v;
+    const ranked = Object.keys(rise).sort((a, b) => rise[b] - rise[a]);
+    return ranked.find((k) => k.endsWith("|7d")) || ranked[0] || "";
+  }, [data]);
+  const activeQuotaKey = quotaKeys.includes(quotaKey) ? quotaKey : topQuotaKey;
+  const perPct = useMemo(() => {
+    let rise = 0;
+    let tokens = 0;
+    for (const b of data?.buckets || []) {
+      rise += b.quota?.rise?.[activeQuotaKey] || 0;
+      tokens += sumTokens(b.quota?.stepTokens?.[activeQuotaKey]);
+    }
+    return rise ? tokens / (rise * 100) : null;
+  }, [data, activeQuotaKey]);
+  const markers = (data?.quotaEvents || []).filter((e) => e.early).map((e) => ({
+    t: e.t,
+    label: `${quotaLabel(e.key)} early reset`,
+    color: "#f97316",
+  }));
+  const breakdownColumns = BREAKDOWN_COLUMNS.filter((c) => !c.accountOnly || groupBy === "account");
 
   const t = data?.totals;
   const facets = data?.facets || { providers: [], models: [], accounts: [] };
@@ -152,6 +196,14 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
           <select aria-label="Model" value={filters.model} onChange={(e) => setFilter("model", e.target.value)} className={`${selectClass} max-w-[220px]`}>
             <option value="">All</option>
             {facets.models.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-text-muted">
+          Account type
+          <select aria-label="Account type" value={filters.accountType || ""} onChange={(e) => setFilter("accountType", e.target.value)} className={selectClass}>
+            <option value="">All</option>
+            <option value="oauth">Subscription (OAuth)</option>
+            <option value="apikey">API key</option>
           </select>
         </label>
         <label className="flex items-center gap-1.5 text-xs text-text-muted">
@@ -205,6 +257,28 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
             <ChartCard title="Requests"><SeriesChart data={data} view={CHART_VIEWS.requests} syncId="usage" onZoom={zoom} /></ChartCard>
             <ChartCard title="Latency"><SeriesChart data={data} view={CHART_VIEWS.latency} syncId="usage" onZoom={zoom} /></ChartCard>
             <ChartCard title="Cost"><SeriesChart data={data} view={CHART_VIEWS.cost} syncId="usage" onZoom={zoom} /></ChartCard>
+            <ChartCard title="Quota used" action={<span className="text-[11px] text-text-muted">⟲ = early reset (provider reset before schedule)</span>}>
+              {quotaKeys.length
+                ? <SeriesChart key={quotaKeys.join()} data={data} view={quotaLevelView(data, quotaLabel, quotaKeys)} syncId="usage" onZoom={zoom} markers={markers} />
+                : <div className="flex h-[220px] items-center justify-center text-sm text-text-muted">No quota data in this range (recorded since Dec 13)</div>}
+            </ChartCard>
+            <ChartCard
+              title="Tokens per 1% quota"
+              action={quotaKeys.length > 0 && (
+                <span className="flex items-center gap-2">
+                  <span className="text-[11px] text-text-muted" title="Total tokens divided by quota points in this range. Falling = each 1% buys fewer tokens.">
+                    avg {perPct == null ? "—" : fmtTokens(perPct)}
+                  </span>
+                  <select aria-label="Quota window" value={activeQuotaKey} onChange={(e) => setQuotaKey(e.target.value)} className={`${selectClass} max-w-[200px]`}>
+                    {quotaKeys.map((k) => <option key={k} value={k}>{quotaLabel(k)}</option>)}
+                  </select>
+                </span>
+              )}
+            >
+              {activeQuotaKey
+                ? <SeriesChart key={activeQuotaKey} data={data} view={tokensPerPctView(activeQuotaKey)} syncId="usage" onZoom={zoom} markers={markers.filter((m) => m.label.startsWith(quotaLabel(activeQuotaKey)))} />
+                : <div className="flex h-[220px] items-center justify-center text-sm text-text-muted">No quota steps in this range</div>}
+            </ChartCard>
             <ChartCard
               title={`Tokens by ${GROUPS.find((g) => g.value === groupBy)?.label.toLowerCase()}`}
               action={
@@ -227,7 +301,7 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
                 <thead className="sticky top-0 bg-surface">
                   <tr className="border-b border-border-subtle text-left text-text-muted">
                     <th className="px-3 py-2 font-medium">{GROUPS.find((g) => g.value === groupBy)?.label}</th>
-                    {BREAKDOWN_COLUMNS.map((c) => (
+                    {breakdownColumns.map((c) => (
                       <th key={c.key} className="px-3 py-2 text-right font-medium" aria-sort={sort.key === c.key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
                         <button
                           type="button"
@@ -245,13 +319,13 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
                   {rows.map((r) => (
                     <tr key={r.key} className="border-b border-border-subtle/60 hover:bg-surface-2">
                       <td className="max-w-[280px] truncate px-3 py-1.5 font-mono" title={r.key}>{groupLabel(r.key)}</td>
-                      {BREAKDOWN_COLUMNS.map((c) => (
+                      {breakdownColumns.map((c) => (
                         <td key={c.key} className={`px-3 py-1.5 text-right font-mono ${c.key === "errors" && r.errors ? "text-red-500" : ""}`}>{c.fmt(r[c.key])}</td>
                       ))}
                     </tr>
                   ))}
                   {!rows.length && (
-                    <tr><td colSpan={BREAKDOWN_COLUMNS.length + 1} className="px-3 py-6 text-center text-text-muted">No requests in this range</td></tr>
+                    <tr><td colSpan={breakdownColumns.length + 1} className="px-3 py-6 text-center text-text-muted">No requests in this range</td></tr>
                   )}
                 </tbody>
               </table>
@@ -274,6 +348,6 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
 UsageAnalytics.propTypes = {
   range: PropTypes.shape({ preset: PropTypes.string.isRequired, from: PropTypes.number, to: PropTypes.number }).isRequired,
   onRangeChange: PropTypes.func.isRequired,
-  filters: PropTypes.shape({ provider: PropTypes.string, account: PropTypes.string, model: PropTypes.string, status: PropTypes.string }).isRequired,
+  filters: PropTypes.shape({ provider: PropTypes.string, account: PropTypes.string, model: PropTypes.string, status: PropTypes.string, accountType: PropTypes.string }).isRequired,
   onFiltersChange: PropTypes.func.isRequired,
 };

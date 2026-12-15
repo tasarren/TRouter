@@ -723,7 +723,7 @@ export function resolveRange(period, db = null, now = Date.now()) {
 export const SERIES_BUCKETS_MS = [1000, 5000, 10000, 30000, 60000, 300000, 900000, 1800000, HOUR_MS, 3 * HOUR_MS, 6 * HOUR_MS, 12 * HOUR_MS, DAY_MS];
 const AUTO_BUCKET_TARGET = 240;
 const MAX_BUCKETS = 5000;
-export const SERIES_GROUPS = ["model", "provider", "account", "endpoint", "status"];
+export const SERIES_GROUPS = ["model", "provider", "account", "endpoint", "status", "inputBand"];
 
 // Smallest step that keeps the bucket count under the target (auto) or the hard cap.
 export function pickBucketMs(spanMs, requestedMs = null) {
@@ -738,6 +738,8 @@ function groupKeySql(groupBy) {
     case "account": return "COALESCE(connectionId, '')";
     case "endpoint": return "COALESCE(endpoint, 'Unknown')";
     case "status": return "CASE WHEN status = 'error' THEN CAST(COALESCE(statusCode, 'error') AS TEXT) ELSE 'ok' END";
+    // Context size bands; 272k is where OpenAI API pricing doubles.
+    case "inputBand": return "CASE WHEN promptTokens < 100000 THEN '1 <100k' WHEN promptTokens < 200000 THEN '2 100–200k' WHEN promptTokens < 272000 THEN '3 200–272k' ELSE '4 >272k' END";
     default: return "COALESCE(model, '') || '|' || COALESCE(provider, '')";
   }
 }
@@ -769,7 +771,7 @@ function addMetrics(target, row) {
  * per-group breakdown for the whole range. Failed requests count only as errors.
  */
 // WHERE clause shared by the series and the request list.
-function seriesFilter({ from, to, provider, connectionId, model, status }) {
+function seriesFilter({ from, to, provider, connectionId, model, status, accountType }) {
   const conds = ["timestamp >= ?", "timestamp <= ?"];
   const args = [new Date(from).toISOString(), new Date(to).toISOString()];
   if (provider) { conds.push("provider = ?"); args.push(provider); }
@@ -777,13 +779,17 @@ function seriesFilter({ from, to, provider, connectionId, model, status }) {
   if (model) { conds.push("model = ?"); args.push(model); }
   if (status === "error") conds.push("status = 'error'");
   if (status === "ok") conds.push("COALESCE(status, 'ok') != 'error'");
+  if (accountType === "oauth" || accountType === "apikey") {
+    conds.push("connectionId IN (SELECT id FROM providerConnections WHERE authType = ?)");
+    args.push(accountType);
+  }
   return { where: conds.join(" AND "), args };
 }
 
-export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", groupBy = "model" }) {
+export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", accountType = "", groupBy = "model" }) {
   const db = await getAdapter();
   const step = pickBucketMs(to - from, bucketMs);
-  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status });
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType });
   const bucketSql = `CAST((julianday(timestamp) - julianday(?)) * 86400000.0 / ? AS INTEGER)`;
   const bucketArgs = [new Date(from).toISOString(), step];
   const key = groupKeySql(groupBy);
@@ -843,9 +849,15 @@ export async function getUsageSeries({ from, to, bucketMs = null, provider = "",
   }
   for (const list of Object.values(facets)) list.sort();
 
+  const quota = quotaSeries(db, { from, to, step, count, provider, connectionId, accountType });
+  if (groupBy === "account") {
+    for (const [acc, rise] of Object.entries(quota.riseByAccount)) if (groups[acc]) groups[acc].quota = rise;
+  }
+
   return {
     from, to, bucketMs: step, groupBy, facets,
-    buckets,
+    quotaKeys: quota.keys, quotaEvents: quota.events,
+    buckets: buckets.map((b, i) => ({ ...b, quota: quota.buckets[i] })),
     totals: { ...totals, ...latencyStats(...lat.all) },
     breakdown: Object.entries(groups)
       .map(([k, m]) => ({ key: k, ...m, ...latencyStats(...(lat.groups.get(k) || [[], []])) }))
@@ -897,6 +909,69 @@ export function quotaRise(rows) {
   return rise;
 }
 
+const TOKEN_TYPES = ["uncached", "cached", "cacheWrite", "output"];
+const tokenSplit = (r) => ({
+  uncached: Math.max(0, (r.promptTokens || 0) - (r.cachedTokens || 0) - (r.cacheWriteTokens || 0)),
+  cached: r.cachedTokens || 0,
+  cacheWrite: r.cacheWriteTokens || 0,
+  output: r.completionTokens || 0,
+});
+
+/**
+ * Quota per account × window over the series buckets, from usageHistory.meta.
+ * Per bucket: `levels[key]` (last used fraction), `rise[key]` and `stepTokens[key]` (tokens by type
+ * since the previous quota step, credited to the bucket where the step happened), so
+ * tokens per 1% = stepTokens / (rise × 100) without fake zeros. A drop starts a new cycle and is
+ * an event: early when it happens before the stored reset time. key = "<connectionId>|<window>".
+ */
+export function quotaSeries(db, { from, to, step, count, provider = "", connectionId = "", accountType = "" }) {
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, status: "ok", accountType });
+  const rows = db.all(
+    `SELECT timestamp, connectionId, promptTokens, cachedTokens, cacheWriteTokens, completionTokens, meta
+     FROM usageHistory WHERE ${where} AND connectionId IS NOT NULL AND meta LIKE '%quotaAfter%' ORDER BY connectionId, id`,
+    args
+  );
+  const buckets = Array.from({ length: count }, () => ({ levels: {}, rise: {}, stepTokens: {} }));
+  const keys = new Set();
+  const events = [];
+  const riseByAccount = {};
+  let account = null;
+  let prev = {};
+  let pending = {}; // key -> tokens by type since the last step
+  for (const r of rows) {
+    if (r.connectionId !== account) { account = r.connectionId; prev = {}; pending = {}; }
+    const t = Date.parse(r.timestamp);
+    const i = Math.min(Math.max(Math.floor((t - from) / step), 0), count - 1);
+    const meta = parseMeta(r.meta);
+    const before = parseQuota(meta.quotaBefore);
+    const tokens = tokenSplit(r);
+    for (const [w, now] of Object.entries(parseQuota(meta.quotaAfter))) {
+      const key = `${account}|${w}`;
+      keys.add(key);
+      const base = prev[w] ?? before[w];
+      const acc = (pending[key] ||= Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0])));
+      for (const k of TOKEN_TYPES) acc[k] += tokens[k];
+      if (base && !sameWindow(now, base) && now.used < base.used) {
+        // ponytail: 1 min grace for clock skew. Upgrade to the usage-API reset time if it drifts.
+        events.push({ t, key, account, window: w, from: base.used, to: now.used, early: !!base.resetAt && t < base.resetAt - 60_000 });
+        pending[key] = Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0]));
+      } else if (base && sameWindow(now, base) && now.used > base.used) {
+        const diff = now.used - base.used;
+        const b = buckets[i];
+        b.rise[key] = (b.rise[key] || 0) + diff;
+        const st = (b.stepTokens[key] ||= Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0])));
+        for (const k of TOKEN_TYPES) st[k] += acc[k];
+        pending[key] = Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0]));
+        const ra = (riseByAccount[account] ||= {});
+        ra[w] = (ra[w] || 0) + diff;
+      }
+      buckets[i].levels[key] = now.used;
+      prev[w] = now;
+    }
+  }
+  return { buckets, keys: [...keys].sort(), events, riseByAccount };
+}
+
 const REQUEST_SORTS = { timestamp: "timestamp", input: "promptTokens", output: "completionTokens", cost: "cost", latency: "latencyMs" };
 const HOUR_SPLIT_MS = HOUR_MS;
 
@@ -905,9 +980,9 @@ const HOUR_SPLIT_MS = HOUR_MS;
  * `quotaAfter` (levels after it: the next row on the same account, since headers lag one
  * request) and `quotaUsed` (≈ share of the measured quota rise in its hour, by token weight).
  */
-export async function getUsageRequests({ from, to, provider = "", connectionId = "", model = "", status = "", page = 1, pageSize = 20, sort = "timestamp", dir = "desc" }) {
+export async function getUsageRequests({ from, to, provider = "", connectionId = "", model = "", status = "", accountType = "", page = 1, pageSize = 20, sort = "timestamp", dir = "desc" }) {
   const db = await getAdapter();
-  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status });
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType });
   const order = `${REQUEST_SORTS[sort] || "timestamp"} ${dir === "asc" ? "ASC" : "DESC"}, id DESC`;
   const total = db.get(`SELECT COUNT(*) AS c FROM usageHistory WHERE ${where}`, args)?.c || 0;
   const rows = db.all(

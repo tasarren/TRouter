@@ -29,6 +29,7 @@ export async function GET(request) {
     return NextResponse.json(await getUsageRequests({
       ...range, status, page, pageSize,
       provider: q.get("provider") || "", connectionId: q.get("account") || "", model: q.get("model") || "",
+      accountType: ["oauth", "apikey"].includes(q.get("accountType")) ? q.get("accountType") : "",
       sort: q.get("sort") || "timestamp", dir: q.get("dir") === "asc" ? "asc" : "desc",
     }));
   } catch (error) {

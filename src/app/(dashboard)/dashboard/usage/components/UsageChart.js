@@ -12,6 +12,7 @@ import {
   CartesianGrid,
   Tooltip,
   ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
 } from "recharts";
 import Card from "@/shared/components/Card";
@@ -101,6 +102,31 @@ export function groupView(data, metric, labelOf = (k) => k) {
   return { label: "By group", type: "area", stacked: true, formatter, series };
 }
 
+// Quota level per account × window (step lines, 0..1). keys from data.quotaKeys.
+export function quotaLevelView(data, labelOf, keys = data.quotaKeys || []) {
+  return {
+    label: "Quota used", type: "line", step: true, connectNulls: true, formatter: fmtPct, domain: [0, 1],
+    series: keys.map((k, i) => ({ key: `q${i}`, label: labelOf(k), title: k, color: SERIES_COLORS[i % SERIES_COLORS.length], value: (b) => b.quota?.levels?.[k] ?? null })),
+  };
+}
+
+// Tokens by type spent per 1% of one quota key, only in buckets where that quota stepped up.
+export function tokensPerPctView(key) {
+  const per = (type) => (b) => {
+    const rise = b.quota?.rise?.[key];
+    return rise ? (b.quota.stepTokens[key]?.[type] || 0) / (rise * 100) : null;
+  };
+  return {
+    label: "Tokens per 1% quota", type: "bar", stacked: true, formatter: fmtTokens,
+    series: [
+      { key: "uncached", label: "Input (uncached)", color: COLORS.uncached, value: per("uncached") },
+      { key: "cached", label: "Cache read", color: COLORS.cached, value: per("cached") },
+      { key: "cacheWrite", label: "Cache write", color: COLORS.cacheWrite, value: per("cacheWrite") },
+      { key: "output", label: "Output", color: COLORS.output, value: per("output") },
+    ],
+  };
+}
+
 export const modelLabel = (key, showProvider = true) => {
   const [model, provider] = key.split("|");
   return showProvider && provider ? `${model} (${provider})` : model;
@@ -144,7 +170,7 @@ function SeriesTooltip({ active, payload, series, formatter, bucketMs, stacked }
  * One time-series chart over `data.buckets`. `view` picks the series (CHART_VIEWS entry or groupView()).
  * Legend chips hide series. When `onZoom(from, to)` is set, dragging across the plot selects a range.
  */
-export function SeriesChart({ data, view, height = 220, syncId, onZoom }) {
+export function SeriesChart({ data, view, height = 220, syncId, onZoom, markers = [] }) {
   const [hidden, setHidden] = useState(() => new Set());
   const [drag, setDrag] = useState(null);
   const bucketMs = data.bucketMs;
@@ -194,9 +220,12 @@ export function SeriesChart({ data, view, height = 220, syncId, onZoom }) {
             {visible.map((s) => {
               const common = { dataKey: s.key, name: s.label, isAnimationActive: false };
               if (view.type === "bar") return <Bar key={s.key} {...common} stackId={view.stacked ? "s" : undefined} fill={s.color} maxBarSize={24} />;
-              if (view.type === "line") return <Line key={s.key} {...common} type="monotone" stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} />;
+              if (view.type === "line") return <Line key={s.key} {...common} type={view.step ? "stepAfter" : "monotone"} connectNulls={!!view.connectNulls} stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} />;
               return <Area key={s.key} {...common} type="monotone" stackId={view.stacked ? "s" : undefined} stroke={s.color} strokeWidth={1.5} fill={s.color} fillOpacity={0.25} dot={false} activeDot={{ r: 3 }} />;
             })}
+            {markers.map((m) => (
+              <ReferenceLine key={`${m.t}-${m.label}`} x={data.from + Math.floor((m.t - data.from) / bucketMs) * bucketMs} stroke={m.color || "#f97316"} strokeDasharray="3 3" label={{ value: "⟲", position: "top", fill: m.color || "#f97316", fontSize: 12 }} />
+            ))}
             {drag && drag.a !== drag.b && <ReferenceArea x1={drag.a} x2={drag.b} strokeOpacity={0.3} fill="var(--color-primary, #6366f1)" fillOpacity={0.15} />}
           </ComposedChart>
         </ResponsiveContainer>
@@ -236,6 +265,7 @@ SeriesChart.propTypes = {
   height: PropTypes.number,
   syncId: PropTypes.string,
   onZoom: PropTypes.func,
+  markers: PropTypes.arrayOf(PropTypes.shape({ t: PropTypes.number.isRequired, label: PropTypes.string, color: PropTypes.string })),
 };
 
 const OVERVIEW_VIEWS = [

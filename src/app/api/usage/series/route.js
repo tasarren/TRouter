@@ -21,6 +21,7 @@ export async function GET(request) {
     return NextResponse.json(await getUsageSeries({
       ...range, bucketMs: bucket, groupBy, status,
       provider: q.get("provider") || "", connectionId: q.get("account") || "", model: q.get("model") || "",
+      accountType: ["oauth", "apikey"].includes(q.get("accountType")) ? q.get("accountType") : "",
     }));
   } catch (error) {
     console.error("[API] Failed to get usage series:", error);
