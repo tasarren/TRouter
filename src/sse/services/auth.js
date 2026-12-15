@@ -6,7 +6,7 @@ import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import { warmQuotaSnapshots } from "./quotaRefresh.js";
-import { pickResetFirst, quotaScore } from "open-sse/services/quotaSnapshot.js";
+import { pickResetFirst, quotaScore, wantsResetFill } from "open-sse/services/quotaSnapshot.js";
 import * as log from "../utils/logger.js";
 
 // Mutex to prevent race conditions during account selection
@@ -223,7 +223,9 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     } else if (strategy === "reset-first") {
       const current = [...availableConnections].filter((c) => c.lastUsedAt)
         .sort((a, b) => new Date(b.lastUsedAt) - new Date(a.lastUsedAt))[0];
-      const pick = pickResetFirst(availableConnections, current?.id);
+      // Auto-use resets: fill accounts whose reset grant expires soon, so the grant refills a full window.
+      const filling = availableConnections.filter((c) => wantsResetFill(c.id) && !quotaScore(c.id).exhausted);
+      const pick = pickResetFirst(filling.length ? filling : availableConnections, current?.id);
       connection = pick.c;
       if (connection.id !== current?.id) {
         log.info("QUOTA", `${provider} -> ${connection.name || connection.id?.slice(0, 8)} (${pick.label}${pick.score !== null ? `, score ${pick.score.toFixed(3)}` : ""})`);

@@ -42,6 +42,12 @@ export async function PATCH(request) {
     // Strip protected secrets before any internal handling sets them
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];
 
+    // Auto-use resets: only these three booleans are stored.
+    if (Object.prototype.hasOwnProperty.call(body, "autoResets")) {
+      const a = body.autoResets || {};
+      body.autoResets = { claude: a.claude === true, codex: a.codex === true, claudeModelScoped: a.claudeModelScoped === true };
+    }
+
     // If updating password, hash it
     if (body.newPassword) {
       const settings = await getSettings();
@@ -85,6 +91,11 @@ export async function PATCH(request) {
       Object.prototype.hasOwnProperty.call(body, "outboundNoProxy")
     ) {
       applyOutboundProxyEnv(settings);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "autoResets")) {
+      const { configureAutoResets } = await import("@/shared/services/autoResets.js");
+      configureAutoResets(settings);
     }
 
     // Invalidate combo rotation state when strategy settings change

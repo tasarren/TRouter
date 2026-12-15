@@ -106,6 +106,22 @@ function store(provider, connectionId, windows) {
   snapshots.set(connectionId, { provider, windows: { ...prev?.windows, ...windows }, at: Date.now() });
 }
 
+// ── auto-use resets: fill accounts whose reset grant expires soon ─────
+const FILL_MS = 24 * 3600 * 1000;
+const fill = (shared.resetFill ??= new Map()); // connectionId -> grant expiry ms
+
+/** Set (or clear with null) the soonest auto-usable grant expiry for an account. */
+export function setResetFill(connectionId, expiresAt) {
+  if (expiresAt) fill.set(connectionId, expiresAt);
+  else fill.delete(connectionId);
+}
+
+/** reset-first prefers this account: its grant expires within 24 h, so fill it first. */
+export function wantsResetFill(connectionId, now = Date.now()) {
+  const exp = fill.get(connectionId);
+  return Boolean(exp && exp > now && exp - now <= FILL_MS);
+}
+
 /** Startup seed from stored history; never overwrites live data and never fires events. */
 export function seedQuotaSnapshot(provider, connectionId, windows, at) {
   if (!connectionId || snapshots.has(connectionId) || !Object.keys(windows || {}).length) return;

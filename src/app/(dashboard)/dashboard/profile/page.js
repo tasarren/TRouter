@@ -278,6 +278,20 @@ export default function ProfilePage() {
     }
   };
 
+  const updateAutoResets = async (patch) => {
+    const autoResets = { claude: false, codex: false, claudeModelScoped: false, ...settings.autoResets, ...patch };
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoResets }),
+      });
+      if (res.ok) setSettings((prev) => ({ ...prev, autoResets }));
+    } catch (err) {
+      console.error("Failed to update auto resets:", err);
+    }
+  };
+
   const updateComboStrategy = async (strategy) => {
     try {
       const res = await fetch("/api/settings", {
@@ -1516,6 +1530,33 @@ export default function ProfilePage() {
                 />
               </div>
             )}
+
+            <div className="flex flex-col gap-3 pt-2 border-t border-border/50">
+              <div>
+                <p className="font-medium text-sm sm:text-base">Auto-use resets before they expire</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  24 h before a reset expires, the Reset first strategy sends traffic to that account (other strategies only get the spend). The reset is spent when the window it clears is 98% used, or 15 min before it expires. Every spend sends a notification. Irreversible.
+                </p>
+              </div>
+              {[
+                { key: "claude", label: "Claude", hint: "General resets only. Fable and other model-only resets are skipped." },
+                { key: "codex", label: "Codex", hint: "Reset credits clear every Codex window." },
+                { key: "claudeModelScoped", label: "Also Claude model-only resets (e.g. Fable)", hint: "Off: these refill one model only.", needs: "claude" },
+              ].map((o) => (
+                <div key={o.key} className={`flex items-center justify-between gap-4 ${o.needs ? "pl-4" : ""}`}>
+                  <div className="min-w-0">
+                    <p className="text-sm">{o.label}</p>
+                    <p className="text-xs text-text-muted">{o.hint}</p>
+                  </div>
+                  <Toggle
+                    checked={settings.autoResets?.[o.key] === true}
+                    onChange={() => updateAutoResets({ [o.key]: !(settings.autoResets?.[o.key] === true) })}
+                    ariaLabel={o.needs ? o.label : `Auto-use ${o.label} resets`}
+                    disabled={loading || (o.needs && settings.autoResets?.[o.needs] !== true)}
+                  />
+                </div>
+              ))}
+            </div>
 
             <p className="text-xs text-text-muted italic pt-2 border-t border-border/50">
               {settings.fallbackStrategy === "round-robin"

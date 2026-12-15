@@ -202,6 +202,7 @@ export function parseClaudeResetGrants(block) {
       paused: g.paused === true,
       usableNow: g.usable_now === true,
       useRequiresLimit: g.use_requires_limit !== false,
+      type: g.type || null,
     })),
   };
 }
