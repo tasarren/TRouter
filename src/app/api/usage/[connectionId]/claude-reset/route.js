@@ -3,6 +3,7 @@ import "open-sse/index.js";
 
 import { getProviderConnectionById } from "@/lib/localDb";
 import { consumeClaudeResetGrant } from "open-sse/services/usage.js";
+import { markOwnReset } from "open-sse/services/quotaSnapshot.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "../route.js";
 
@@ -28,6 +29,7 @@ export async function POST(request, { params }) {
     };
 
     ({ connection } = await refreshAndUpdateCredentials(connection, false, proxyOptions));
+    markOwnReset(connection.id); // before the call: the next quota header may already show the drop
     const result = await consumeClaudeResetGrant(connection.accessToken, grantId, proxyOptions);
 
     if (result.ok) return Response.json(result);

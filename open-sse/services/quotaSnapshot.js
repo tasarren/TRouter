@@ -3,7 +3,10 @@
 // Windows: { "5h": { used: 0..1, resetAt: ms }, "7d": {...} }.
 
 const MAX_ENTRIES = 1000;
-const snapshots = new Map(); // connectionId -> { provider, windows, at }
+// On globalThis: Next.js bundles route handlers separately, so a module-level Map would
+// split between the chat route (headers) and the usage route (polls) in one process.
+const shared = (globalThis.__trouterQuota ??= { snapshots: new Map(), ownResets: new Map(), resetListeners: new Set() });
+const snapshots = shared.snapshots; // connectionId -> { provider, windows, at }
 
 const num = (v) => {
   if (v === null || v === undefined || v === "") return null;
@@ -62,11 +65,51 @@ function usageWindowKey(provider, name, quota) {
   }
 }
 
+// ── early-reset detection ───────────────────────────────────────────
+// A window whose usage falls by more than RESET_DROP before its stored reset time was reset
+// early. Resets TRouter spent itself (markOwnReset) within OWN_RESET_MS are reported as own.
+const RESET_DROP = 0.02;
+const RESET_GRACE_MS = 60 * 1000;
+const OWN_RESET_MS = 10 * 60 * 1000;
+const { ownResets, resetListeners } = shared; // connectionId -> ms of our last spend; listeners
+
+/** Subscribe to early resets: fn({ provider, connectionId, window, from, to, resetAt, own }). */
+export function onEarlyReset(fn) {
+  resetListeners.add(fn);
+  return () => resetListeners.delete(fn);
+}
+
+/** Call right after TRouter spends a reset grant/credit for this account. */
+export function markOwnReset(connectionId, now = Date.now()) {
+  ownResets.set(connectionId, now);
+}
+
+function detectEarlyResets(provider, connectionId, prevWindows, windows, now) {
+  if (!prevWindows || !resetListeners.size) return;
+  for (const [key, w] of Object.entries(windows)) {
+    const old = prevWindows[key];
+    if (old?.used == null || w.used == null || !old.resetAt) continue;
+    if (old.used - w.used <= RESET_DROP || now >= old.resetAt - RESET_GRACE_MS) continue;
+    const own = now - (ownResets.get(connectionId) || 0) < OWN_RESET_MS;
+    const event = { provider, connectionId, window: key, from: old.used, to: w.used, resetAt: old.resetAt, own, at: now };
+    for (const fn of resetListeners) {
+      try { fn(event); } catch { /* listener errors must not break quota tracking */ }
+    }
+  }
+}
+
 function store(provider, connectionId, windows) {
   if (!Object.keys(windows).length) return;
   const prev = snapshots.get(connectionId);
+  detectEarlyResets(provider, connectionId, prev?.windows, windows, Date.now());
   if (snapshots.size >= MAX_ENTRIES && !prev) snapshots.delete(snapshots.keys().next().value);
   snapshots.set(connectionId, { provider, windows: { ...prev?.windows, ...windows }, at: Date.now() });
+}
+
+/** Startup seed from stored history; never overwrites live data and never fires events. */
+export function seedQuotaSnapshot(provider, connectionId, windows, at) {
+  if (!connectionId || snapshots.has(connectionId) || !Object.keys(windows || {}).length) return;
+  snapshots.set(connectionId, { provider, windows, at });
 }
 
 /** Record quota headers from an upstream response (success or error). Never throws. */

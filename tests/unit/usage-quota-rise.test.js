@@ -38,3 +38,24 @@ describe("quotaSeries", () => {
     expect(q.buckets[1].levels["a|7d"]).toBe(0);
   });
 });
+
+describe("early reset detection", () => {
+  it("fires for a provider reset before schedule, marks own resets, ignores scheduled rollover", async () => {
+    const q = await import("../../open-sse/services/quotaSnapshot.js");
+    q.resetQuotaSnapshots();
+    const events = [];
+    const off = q.onEarlyReset((e) => events.push(e));
+    const h = (used, reset) => new Headers({ "x-codex-primary-window-minutes": "10080", "x-codex-primary-used-percent": String(used), "x-codex-primary-reset-at": String(reset) });
+    const later = Math.floor(Date.now() / 1000) + 86400;
+    q.recordQuotaHeaders("codex", "acc1", h(60, later));
+    q.recordQuotaHeaders("codex", "acc1", h(0, later + 7 * 86400)); // early
+    q.recordQuotaHeaders("codex", "acc2", h(60, later));
+    q.markOwnReset("acc2");
+    q.recordQuotaHeaders("codex", "acc2", h(1, later + 7 * 86400)); // our own spend
+    const past = Math.floor(Date.now() / 1000) - 10;
+    q.recordQuotaHeaders("codex", "acc3", h(90, past));
+    q.recordQuotaHeaders("codex", "acc3", h(0, past + 7 * 86400)); // scheduled rollover
+    off();
+    expect(events.map((e) => [e.connectionId, e.own])).toEqual([["acc1", false], ["acc2", true]]);
+  });
+});

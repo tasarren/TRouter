@@ -14,5 +14,9 @@ export async function register() {
     // Fill live-models.json from each provider's own model API, at boot and on a timer.
     const { startLiveCatalogRefresh } = await import("@/lib/liveModels");
     startLiveCatalogRefresh();
+
+    // Early quota reset notifications (listens to quota headers and usage polls).
+    const { startQuotaEvents } = await import("@/shared/services/quotaEvents.js");
+    await startQuotaEvents();
   }
 }
