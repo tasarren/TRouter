@@ -14,7 +14,8 @@ This release adds quota analytics so you can see how much work each percent of a
 ## Notifications
 
 - A bell in the header keeps notifications until you mark them read.
-- Get notified when a provider resets a Claude or Codex quota early. Resets you spend yourself do not trigger this alert.
+- Get notified when a provider resets a Claude or Codex quota early: usage falls to 5% or less at least 30 min before the scheduled reset. Resets you spend yourself do not trigger this alert.
+- Get notified when one account's quota jumps 3 points or more between two responses. The notification names the requests with a cold cache (often after a fallback switched accounts) and links to them on **Usage**.
 
 ## Reset grants
 

@@ -131,12 +131,44 @@ export function seedQuotaSnapshot(provider, connectionId, windows, at) {
   snapshots.set(connectionId, { provider, windows, at });
 }
 
+// ── quota spikes ────────────────────────────────────────────────────
+// Between two responses on one account (headers only, so usage polls never span long gaps),
+// a window that rises SPIKE_POINTS or more is a spike: usually a cold cache after a switch.
+export const SPIKE_POINTS = 0.03;
+const SPIKE_GAP_MS = 15 * 60 * 1000;
+const lastHeaders = (shared.lastHeaders ??= new Map()); // connectionId -> { windows, at }
+const spikeListeners = (shared.spikeListeners ??= new Set());
+
+/** Subscribe to spikes: fn({ provider, connectionId, window, from, to, since, at }). */
+export function onQuotaSpike(fn) {
+  spikeListeners.add(fn);
+  return () => spikeListeners.delete(fn);
+}
+
+function detectSpikes(provider, connectionId, windows, now) {
+  const prev = lastHeaders.get(connectionId);
+  lastHeaders.set(connectionId, { windows, at: now });
+  if (!prev || now - prev.at > SPIKE_GAP_MS || !spikeListeners.size) return;
+  for (const [key, w] of Object.entries(windows)) {
+    const old = prev.windows[key];
+    if (old?.used == null || w.used == null || old.resetAt !== w.resetAt && Math.abs((old.resetAt || 0) - (w.resetAt || 0)) >= 60_000) continue;
+    if (w.used - old.used < SPIKE_POINTS - 1e-9) continue;
+    const event = { provider, connectionId, window: key, from: old.used, to: w.used, since: prev.at, at: now };
+    for (const fn of spikeListeners) {
+      try { fn(event); } catch { /* listener errors must not break quota tracking */ }
+    }
+  }
+}
+
 /** Record quota headers from an upstream response (success or error). Never throws. */
 export function recordQuotaHeaders(provider, connectionId, headers) {
   try {
     const parse = PARSERS[provider];
     if (!parse || !connectionId || typeof headers?.get !== "function") return;
-    store(provider, connectionId, parse(headers));
+    const windows = parse(headers);
+    if (!Object.keys(windows).length) return;
+    store(provider, connectionId, windows);
+    detectSpikes(provider, connectionId, windows, Date.now());
   } catch { /* fail-open: quota data is advisory */ }
 }
 
@@ -219,4 +251,5 @@ export function formatQuotaHeader(connectionId) {
 
 export function resetQuotaSnapshots() {
   snapshots.clear();
+  lastHeaders.clear();
 }

@@ -20,9 +20,14 @@ function UsageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const [range, setRange] = useState(DEFAULT_RANGE);
+  // ?from&to (epoch ms) and ?account preset the view, e.g. from a quota spike notification.
+  const [range, setRange] = useState(() => {
+    const from = Number(searchParams.get("from"));
+    const to = Number(searchParams.get("to"));
+    return Number.isFinite(from) && Number.isFinite(to) && from > 0 && from < to ? { preset: "custom", from, to } : DEFAULT_RANGE;
+  });
   // Shared by Overview and Details so switching tabs keeps the same view.
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, account: searchParams.get("account") || "" }));
 
   const tabFromUrl = searchParams.get("tab");
   const activeTab = tabFromUrl && ["overview", "logs", "details"].includes(tabFromUrl)

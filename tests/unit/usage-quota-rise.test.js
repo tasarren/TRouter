@@ -65,3 +65,24 @@ describe("early reset detection", () => {
     expect(events.map((e) => [e.connectionId, e.own])).toEqual([["acc1", false], ["acc2", true]]);
   });
 });
+
+describe("quota spikes", () => {
+  it("fires for a ≥3 point jump between two responses, not for small steps or a new cycle", async () => {
+    const q = await import("../../open-sse/services/quotaSnapshot.js");
+    q.resetQuotaSnapshots();
+    const events = [];
+    const off = q.onQuotaSpike((e) => events.push(e));
+    const h = (used, reset) => new Headers({
+      "anthropic-ratelimit-unified-5h-utilization": String(used),
+      "anthropic-ratelimit-unified-5h-reset": String(reset),
+    });
+    const r = Math.floor(Date.now() / 1000) + 3600;
+    q.recordQuotaHeaders("claude", "a", h(0.70, r));
+    q.recordQuotaHeaders("claude", "a", h(0.71, r)); // +1: normal
+    q.recordQuotaHeaders("claude", "a", h(0.77, r)); // +6: spike
+    q.recordQuotaHeaders("claude", "a", h(0.02, r + 18000)); // new cycle
+    q.recordQuotaHeaders("claude", "a", h(0.10, r + 18000)); // +8: spike
+    off();
+    expect(events.map((e) => Math.round((e.to - e.from) * 100))).toEqual([6, 8]);
+  });
+});

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const POLL_MS = 60 * 1000;
 const timeFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const ICONS = { "quota.early_reset": "restart_alt", "quota.auto_reset": "bolt" };
+const ICONS = { "quota.early_reset": "restart_alt", "quota.auto_reset": "bolt", "quota.spike": "trending_up" };
 
 /** Header bell: persistent notifications that stay until marked read. */
 export default function NotificationBell() {
@@ -73,6 +73,9 @@ export default function NotificationBell() {
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-sm font-medium text-text-main">{n.title}</span>
                   {n.body && <span className="text-xs text-text-muted">{n.body}</span>}
+                  {n.data?.link?.startsWith("/dashboard/") && (
+                    <a href={n.data.link} onClick={() => setOpen(false)} className="text-xs text-primary hover:underline">View these requests</a>
+                  )}
                   <span className="text-[11px] text-text-muted">{timeFmt.format(new Date(n.createdAt))}</span>
                 </div>
                 {!n.readAt && (
