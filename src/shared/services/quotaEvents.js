@@ -24,7 +24,7 @@ async function handle(event) {
     kind: "quota.early_reset",
     connectionId: event.connectionId,
     title: `${name}: ${event.window} quota reset early`,
-    body: `${event.provider} reset the ${event.window} window from ${pct(event.from)} to ${pct(event.to)}, ${hours >= 1 ? `${hours} h` : `${Math.round(early / 60000)} min`} before schedule.`,
+    body: `${event.provider} reset the ${event.window} window ${hours >= 1 ? `${hours} h` : `${Math.round(early / 60000)} min`} before schedule: usage went from ${pct(event.from)} used to ${pct(event.to)} used.`,
     data: event,
     // One per account, window and cycle, even when several processes see the drop.
     dedupeKey: `early_reset:${event.connectionId}:${event.window}:${event.resetAt}`,

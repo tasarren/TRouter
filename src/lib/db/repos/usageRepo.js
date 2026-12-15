@@ -2,6 +2,7 @@ import { EventEmitter } from "events";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
+import { RESET_TO_MAX, RESET_EARLY_MS } from "open-sse/services/quotaSnapshot.js";
 
 function maskApiKey(key) {
   if (!key || typeof key !== "string") return null;
@@ -952,8 +953,9 @@ export function quotaSeries(db, { from, to, step, count, provider = "", connecti
       const acc = (pending[key] ||= Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0])));
       for (const k of TOKEN_TYPES) acc[k] += tokens[k];
       if (base && !sameWindow(now, base) && now.used < base.used) {
-        // ponytail: 1 min grace for clock skew. Upgrade to the usage-API reset time if it drifts.
-        events.push({ t, key, account, window: w, from: base.used, to: now.used, early: !!base.resetAt && t < base.resetAt - 60_000 });
+        // Same rule as live detection (quotaSnapshot): near zero, well before schedule.
+        const early = !!base.resetAt && now.used <= RESET_TO_MAX && base.used >= 0.1 && t <= base.resetAt - RESET_EARLY_MS;
+        events.push({ t, key, account, window: w, from: base.used, to: now.used, early });
         pending[key] = Object.fromEntries(TOKEN_TYPES.map((k) => [k, 0]));
       } else if (base && sameWindow(now, base) && now.used > base.used) {
         const diff = now.used - base.used;

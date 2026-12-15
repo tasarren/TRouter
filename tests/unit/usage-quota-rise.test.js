@@ -52,6 +52,12 @@ describe("early reset detection", () => {
     q.recordQuotaHeaders("codex", "acc2", h(60, later));
     q.markOwnReset("acc2");
     q.recordQuotaHeaders("codex", "acc2", h(1, later + 7 * 86400)); // our own spend
+    // Small drop near the end of the window (header vs usage-API noise): not a reset.
+    const soon = Math.floor(Date.now() / 1000) + 240;
+    q.recordQuotaHeaders("codex", "acc4", h(81, soon));
+    q.recordQuotaHeaders("codex", "acc4", h(77, soon));
+    q.recordQuotaHeaders("codex", "acc5", h(81, later));
+    q.recordQuotaHeaders("codex", "acc5", h(70, later)); // big drop but not near zero
     const past = Math.floor(Date.now() / 1000) - 10;
     q.recordQuotaHeaders("codex", "acc3", h(90, past));
     q.recordQuotaHeaders("codex", "acc3", h(0, past + 7 * 86400)); // scheduled rollover

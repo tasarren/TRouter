@@ -66,10 +66,13 @@ function usageWindowKey(provider, name, quota) {
 }
 
 // ── early-reset detection ───────────────────────────────────────────
-// A window whose usage falls by more than RESET_DROP before its stored reset time was reset
-// early. Resets TRouter spent itself (markOwnReset) within OWN_RESET_MS are reported as own.
-const RESET_DROP = 0.02;
-const RESET_GRACE_MS = 60 * 1000;
+// A window reset early when its usage falls to RESET_TO_MAX or less at least RESET_EARLY_MS
+// before its stored reset time. Small drops (rounding, header vs usage-API differences, the
+// last minutes of a window) are not resets. Resets TRouter spent itself (markOwnReset)
+// within OWN_RESET_MS are reported as own.
+export const RESET_TO_MAX = 0.05;
+export const RESET_EARLY_MS = 30 * 60 * 1000;
+const RESET_MIN_FROM = 0.1;
 const OWN_RESET_MS = 10 * 60 * 1000;
 const { ownResets, resetListeners } = shared; // connectionId -> ms of our last spend; listeners
 
@@ -89,7 +92,7 @@ function detectEarlyResets(provider, connectionId, prevWindows, windows, now) {
   for (const [key, w] of Object.entries(windows)) {
     const old = prevWindows[key];
     if (old?.used == null || w.used == null || !old.resetAt) continue;
-    if (old.used - w.used <= RESET_DROP || now >= old.resetAt - RESET_GRACE_MS) continue;
+    if (w.used > RESET_TO_MAX || old.used < RESET_MIN_FROM || now > old.resetAt - RESET_EARLY_MS) continue;
     const own = now - (ownResets.get(connectionId) || 0) < OWN_RESET_MS;
     const event = { provider, connectionId, window: key, from: old.used, to: w.used, resetAt: old.resetAt, own, at: now };
     for (const fn of resetListeners) {
