@@ -108,20 +108,34 @@ export function quotaLevelView(data, labelOf, keys = data.quotaKeys || []) {
   };
 }
 
-// Tokens by type spent per 1% of one quota key, only in buckets where that quota stepped up.
-export function tokensPerPctView(key) {
-  const per = (type) => (b) => {
-    const rise = b.quota?.rise?.[key];
-    return rise ? (b.quota.stepTokens[key]?.[type] || 0) / (rise * 100) : null;
-  };
+// Total tokens spent per 1% of quota, one line per account × window (keys follow the page
+// filters). A point exists only in buckets where that quota stepped up; lines bridge the gaps.
+export function tokensPerPctView(data, labelOf, keys = data.quotaKeys || []) {
+  const avg = {};
+  for (const k of keys) {
+    let rise = 0;
+    let tokens = 0;
+    for (const b of data.buckets) {
+      rise += b.quota?.rise?.[k] || 0;
+      const t = b.quota?.stepTokens?.[k];
+      if (t) tokens += t.uncached + t.cached + t.cacheWrite + t.output;
+    }
+    avg[k] = rise ? tokens / (rise * 100) : null;
+  }
+  const shown = keys.filter((k) => avg[k] != null);
   return {
-    label: "Tokens per 1% quota", type: "bar", stacked: true, formatter: fmtTokens,
-    series: [
-      { key: "uncached", label: "Input (uncached)", color: COLORS.uncached, value: per("uncached") },
-      { key: "cached", label: "Cache read", color: COLORS.cached, value: per("cached") },
-      { key: "cacheWrite", label: "Cache write", color: COLORS.cacheWrite, value: per("cacheWrite") },
-      { key: "output", label: "Output", color: COLORS.output, value: per("output") },
-    ],
+    label: "Tokens per 1% quota", type: "line", curve: "linear", connectNulls: true, formatter: fmtTokens,
+    series: shown.map((k) => ({
+      key: `q${keys.indexOf(k)}`,
+      label: `${labelOf(k)} · avg ${fmtTokens(avg[k])}`,
+      title: "Total tokens (input incl. cache + output) per 1% of this window",
+      color: SERIES_COLORS[keys.indexOf(k) % SERIES_COLORS.length],
+      value: (b) => {
+        const rise = b.quota?.rise?.[k];
+        const t = b.quota?.stepTokens?.[k];
+        return rise && t ? (t.uncached + t.cached + t.cacheWrite + t.output) / (rise * 100) : null;
+      },
+    })),
   };
 }
 
@@ -218,7 +232,7 @@ export function SeriesChart({ data, view, height = 220, syncId, onZoom, markers 
             {visible.map((s) => {
               const common = { dataKey: s.key, name: s.label, isAnimationActive: false };
               if (view.type === "bar") return <Bar key={s.key} {...common} stackId={view.stacked ? "s" : undefined} fill={s.color} maxBarSize={24} />;
-              if (view.type === "line") return <Line key={s.key} {...common} type={view.step ? "stepAfter" : "monotone"} connectNulls={!!view.connectNulls} stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} />;
+              if (view.type === "line") return <Line key={s.key} {...common} type={view.step ? "stepAfter" : view.curve || "monotone"} connectNulls={!!view.connectNulls} stroke={s.color} strokeWidth={1.5} strokeDasharray={s.dashed ? "4 3" : undefined} dot={false} />;
               return <Area key={s.key} {...common} type="monotone" stackId={view.stacked ? "s" : undefined} stroke={s.color} strokeWidth={1.5} fill={s.color} fillOpacity={0.25} dot={false} activeDot={{ r: 3 }} />;
             })}
             {markers.map((m) => (

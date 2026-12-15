@@ -16,6 +16,14 @@ export const GRANULARITY = [
   { value: "86400000", label: "1d" },
 ];
 
+/** id -> display name; names shared by several accounts get their provider appended. */
+export function accountLabels(connections = []) {
+  const base = (c) => c.name || c.email || c.id.slice(0, 8);
+  const count = {};
+  for (const c of connections) count[base(c)] = (count[base(c)] || 0) + 1;
+  return Object.fromEntries(connections.map((c) => [c.id, count[base(c)] > 1 ? `${base(c)} (${c.provider})` : base(c)]));
+}
+
 export const selectClass = "h-8 rounded-md border border-border bg-surface px-2 text-xs text-text-main focus:outline-none focus:ring-2 focus:ring-primary/40";
 
 /** Filters shared by the Overview and Details tabs. Facets come from /api/usage/series. */

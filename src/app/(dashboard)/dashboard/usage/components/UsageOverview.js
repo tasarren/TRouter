@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import Card from "@/shared/components/Card";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { usePrivate } from "@/store/privacyStore";
-import FilterBar from "./FilterBar";
+import FilterBar, { accountLabels } from "./FilterBar";
 import RequestsTable from "./RequestsTable";
 import { SeriesChart, CHART_VIEWS, useSeries, quotaLevelView } from "./UsageChart";
 import { fmtTokens, rangeParams, fmtCost, fmtPct, fmtBucket, cacheHitRate } from "./usageRange";
@@ -101,7 +101,7 @@ export default function UsageOverview({ range, filters, onFiltersChange }) {
     return () => es.close();
   }, [filters.provider, filters.account]);
 
-  const accountNames = useMemo(() => Object.fromEntries((connections || []).map((c) => [c.id, c.name || c.email || c.id.slice(0, 8)])), [connections]);
+  const accountNames = useMemo(() => accountLabels(connections || []), [connections]);
   const topologyProviders = useMemo(() => {
     const seen = new Set();
     return (connections || []).filter((c) => {

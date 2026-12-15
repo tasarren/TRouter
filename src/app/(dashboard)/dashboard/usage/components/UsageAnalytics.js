@@ -6,7 +6,7 @@ import Card from "@/shared/components/Card";
 import { SeriesChart, CHART_VIEWS, groupView, modelLabel, useSeries, quotaLevelView, tokensPerPctView } from "./UsageChart";
 import RequestDetailsTab from "./RequestDetailsTab";
 import RequestsTable from "./RequestsTable";
-import FilterBar, { selectClass } from "./FilterBar";
+import FilterBar, { selectClass, accountLabels } from "./FilterBar";
 export { EMPTY_FILTERS } from "./FilterBar";
 import { fmtTokens, rangeParams, rangeLabel, fmtBucket, fmtCost, fmtPct, fmtDuration, cacheHitRate } from "./usageRange";
 
@@ -21,7 +21,6 @@ const GROUPS = [
 ];
 
 const WINDOW_ORDER = ["5h", "7d", "7d_oi"];
-const sumTokens = (t) => (t ? t.uncached + t.cached + t.cacheWrite + t.output : 0);
 
 const BREAKDOWN_COLUMNS = [
   { key: "requests", label: "Requests", fmt: fmtTokens },
@@ -82,11 +81,10 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
   useEffect(() => {
     fetch("/api/providers")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setAccountNames(Object.fromEntries((d?.connections || []).map((c) => [c.id, c.name || c.email || c.id.slice(0, 8)]))))
+      .then((d) => setAccountNames(accountLabels(d?.connections)))
       .catch(() => {});
   }, []);
 
-  const [quotaKey, setQuotaKey] = useState("");
   const { data, loading, error } = useSeries(`/api/usage/series?${rangeParams(range, { ...filters, bucket, groupBy })}`);
 
   const zoom = (from, to) => {
@@ -127,22 +125,6 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
     const [ba, bw] = b.split("|");
     return aa.localeCompare(ba) || WINDOW_ORDER.indexOf(aw) - WINDOW_ORDER.indexOf(bw);
   }), [data]);
-  const topQuotaKey = useMemo(() => {
-    const rise = {};
-    for (const b of data?.buckets || []) for (const [k, v] of Object.entries(b.quota?.rise || {})) rise[k] = (rise[k] || 0) + v;
-    const ranked = Object.keys(rise).sort((a, b) => rise[b] - rise[a]);
-    return ranked.find((k) => k.endsWith("|7d")) || ranked[0] || "";
-  }, [data]);
-  const activeQuotaKey = quotaKeys.includes(quotaKey) ? quotaKey : topQuotaKey;
-  const perPct = useMemo(() => {
-    let rise = 0;
-    let tokens = 0;
-    for (const b of data?.buckets || []) {
-      rise += b.quota?.rise?.[activeQuotaKey] || 0;
-      tokens += sumTokens(b.quota?.stepTokens?.[activeQuotaKey]);
-    }
-    return rise ? tokens / (rise * 100) : null;
-  }, [data, activeQuotaKey]);
   const markers = (data?.quotaEvents || []).filter((e) => e.early).map((e) => ({
     t: e.t,
     label: `${quotaLabel(e.key)} early reset`,
@@ -203,21 +185,9 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
                 ? <SeriesChart key={quotaKeys.join()} data={data} view={quotaLevelView(data, quotaLabel, quotaKeys)} syncId="usage" onZoom={zoom} markers={markers} />
                 : <div className="flex h-[220px] items-center justify-center text-sm text-text-muted">No quota data in this range (recorded since Dec 13)</div>}
             </ChartCard>
-            <ChartCard
-              title="Tokens per 1% quota"
-              action={quotaKeys.length > 0 && (
-                <span className="flex items-center gap-2">
-                  <span className="text-[11px] text-text-muted" title="Total tokens divided by quota points in this range. Falling = each 1% buys fewer tokens.">
-                    avg {perPct == null ? "—" : fmtTokens(perPct)}
-                  </span>
-                  <select aria-label="Quota window" value={activeQuotaKey} onChange={(e) => setQuotaKey(e.target.value)} className={`${selectClass} max-w-[200px]`}>
-                    {quotaKeys.map((k) => <option key={k} value={k}>{quotaLabel(k)}</option>)}
-                  </select>
-                </span>
-              )}
-            >
-              {activeQuotaKey
-                ? <SeriesChart key={activeQuotaKey} data={data} view={tokensPerPctView(activeQuotaKey)} syncId="usage" onZoom={zoom} markers={markers.filter((m) => m.label.startsWith(quotaLabel(activeQuotaKey)))} />
+            <ChartCard title="Tokens per 1% quota" action={<span className="text-[11px] text-text-muted" title="Falling line: each 1% of quota buys fewer tokens">lower = quota burns faster</span>}>
+              {quotaKeys.length
+                ? <SeriesChart key={quotaKeys.join()} data={data} view={tokensPerPctView(data, quotaLabel, quotaKeys)} syncId="usage" onZoom={zoom} markers={markers} />
                 : <div className="flex h-[220px] items-center justify-center text-sm text-text-muted">No quota steps in this range</div>}
             </ChartCard>
             <ChartCard
