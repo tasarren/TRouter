@@ -73,6 +73,10 @@ export function fmtDuration(ms) {
   return `${(ms / MINUTE).toFixed(1)}m`;
 }
 
+// 1.2K / 3.4M / 1.0B: compact so chart axes never overflow.
+const compactFmt = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+export const fmtTokens = (n) => compactFmt.format(n || 0);
+
 export const fmtPct = (n) => (n == null || !Number.isFinite(n) ? "—" : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`);
 export const fmtCost = (n) => `$${(n || 0) < 1 ? (n || 0).toFixed(4) : (n || 0).toFixed(2)}`;
 

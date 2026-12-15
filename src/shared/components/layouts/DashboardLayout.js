@@ -40,10 +40,7 @@ export default function DashboardLayout({ children }) {
   // Preload heavy usage charts in background when browser is idle
   useEffect(() => {
     const preload = () => {
-      import("@/shared/components/UsageStats").catch(() => {});
       import("@/app/(dashboard)/dashboard/usage/components/UsageChart").catch(() => {});
-      import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart").catch(() => {});
-      import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart").catch(() => {});
     };
     if (typeof window !== "undefined") {
       if ("requestIdleCallback" in window) {

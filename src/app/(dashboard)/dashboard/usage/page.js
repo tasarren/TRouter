@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
-import UsageStats from "@/shared/components/UsageStats";
+import UsageOverview from "./components/UsageOverview";
 import UsageAnalytics, { EMPTY_FILTERS } from "./components/UsageAnalytics";
 import RangePicker from "./components/RangePicker";
 import { DEFAULT_RANGE } from "./components/usageRange";
@@ -53,9 +53,7 @@ function UsageContent() {
       </div>
 
       {activeTab === "overview" && (
-        <Suspense fallback={<CardSkeleton />}>
-          <UsageStats range={range} />
-        </Suspense>
+        <UsageOverview range={range} filters={filters} onFiltersChange={setFilters} />
       )}
       {activeTab === "logs" && <RequestLogger />}
       {activeTab === "details" && <UsageAnalytics range={range} onRangeChange={setRange} filters={filters} onFiltersChange={setFilters} />}

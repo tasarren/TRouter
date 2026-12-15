@@ -15,9 +15,7 @@ import {
   ReferenceLine,
   ResponsiveContainer,
 } from "recharts";
-import Card from "@/shared/components/Card";
-import { fmtTokens } from "./UsageTable";
-import { rangeParams, bucketLabel, bucketTitle, fmtBucket, fmtCost, fmtPct, fmtDuration, cacheHitRate, uncachedInput } from "./usageRange";
+import { fmtTokens, rangeParams, bucketLabel, bucketTitle, fmtBucket, fmtCost, fmtPct, fmtDuration, cacheHitRate, uncachedInput } from "./usageRange";
 
 const fmtCount = (n) => fmtTokens(n || 0);
 
@@ -268,14 +266,6 @@ SeriesChart.propTypes = {
   markers: PropTypes.arrayOf(PropTypes.shape({ t: PropTypes.number.isRequired, label: PropTypes.string, color: PropTypes.string })),
 };
 
-const OVERVIEW_VIEWS = [
-  { value: "tokens", label: "Tokens" },
-  { value: "models", label: "Models" },
-  { value: "requests", label: "Requests" },
-  { value: "cache", label: "Cache %" },
-  { value: "cost", label: "Cost" },
-];
-
 // Fetch a /api/usage/series URL. Keeps the last data while a new URL loads.
 export function useSeries(url) {
   const [result, setResult] = useState({ url: null, data: null, error: "" });
@@ -289,65 +279,3 @@ export function useSeries(url) {
   }, [url]);
   return { data: result.data, error: result.error, loading: result.url !== url };
 }
-
-// Overview card: one chart with a view switch, fed by /api/usage/series.
-export default function UsageChart({ range, provider = "", account = "" }) {
-  const [viewMode, setViewMode] = useState("tokens");
-  const [modelMetric, setModelMetric] = useState("tokens");
-  const { data, loading, error } = useSeries(`/api/usage/series?${rangeParams(range, { provider, account, groupBy: "model" })}`);
-
-  const view = useMemo(() => {
-    if (!data) return null;
-    if (viewMode === "models") return groupView(data, modelMetric, (k) => modelLabel(k, !provider));
-    return CHART_VIEWS[viewMode];
-  }, [data, viewMode, modelMetric, provider]);
-
-  return (
-    <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-bg-subtle p-1" role="group" aria-label="Chart view">
-          {OVERVIEW_VIEWS.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              aria-pressed={viewMode === m.value}
-              onClick={() => setViewMode(m.value)}
-              className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${viewMode === m.value ? "bg-primary text-white shadow-sm" : "text-text-muted hover:bg-bg-hover hover:text-text"}`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-        {viewMode === "models" && (
-          <select
-            aria-label="Model metric"
-            value={modelMetric}
-            onChange={(e) => setModelMetric(e.target.value)}
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-text-main"
-          >
-            <option value="tokens">Tokens</option>
-            <option value="requests">Requests</option>
-            <option value="cost">Cost</option>
-          </select>
-        )}
-        {data && <span className="ml-auto text-xs text-text-muted">per {fmtBucket(data.bucketMs)}</span>}
-      </div>
-
-      {loading && !data ? (
-        <div className="flex h-48 items-center justify-center text-sm text-text-muted">Loading...</div>
-      ) : error ? (
-        <div className="flex h-48 items-center justify-center text-sm text-red-500">Could not load chart data</div>
-      ) : (
-        <div className={loading ? "opacity-60 transition-opacity" : undefined}>
-          <SeriesChart key={viewMode} data={data} view={view} />
-        </div>
-      )}
-    </Card>
-  );
-}
-
-UsageChart.propTypes = {
-  range: PropTypes.shape({ preset: PropTypes.string.isRequired, from: PropTypes.number, to: PropTypes.number }).isRequired,
-  provider: PropTypes.string,
-  account: PropTypes.string,
-};

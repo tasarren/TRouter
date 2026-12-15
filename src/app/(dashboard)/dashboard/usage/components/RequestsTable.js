@@ -5,8 +5,7 @@ import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Pagination from "@/shared/components/Pagination";
 import { usePrivate } from "@/store/privacyStore";
-import { fmtTokens } from "./UsageTable";
-import { rangeParams, fmtCost, fmtDuration } from "./usageRange";
+import { fmtTokens, rangeParams, fmtCost, fmtDuration } from "./usageRange";
 
 const WINDOW_ORDER = ["5h", "7d", "7d_oi"];
 const byWindow = (q) => Object.keys(q || {}).sort((a, b) => (WINDOW_ORDER.indexOf(a) + 1 || 9) - (WINDOW_ORDER.indexOf(b) + 1 || 9));
