@@ -1,3 +1,39 @@
+# v0.1.2 (2026-12-15) — TRouter
+
+This release adds quota analytics so you can see how much work each percent of a Claude or Codex subscription buys, and spot when a provider changes it.
+
+## Quota analytics
+
+- Record each Claude and Codex account's quota before and after every chat request.
+- See a permanent, paginated request list on **Usage**, with tokens, cost, latency, the quota level after each request, and an estimate of the quota each request used.
+- Track **Quota used** over time for each account and window (5h, 7d), alongside tokens, requests and cost.
+- Use the **Tokens per 1% quota** chart to see how many tokens each percent of quota buys per account. A falling line means quota is burning faster for the same work.
+- Filter by account type (subscription or API key) and group by input size (<100k, 100–200k, 200–272k, >272k) to see whether large contexts cost more quota.
+- Early resets, where a provider resets a quota before its scheduled time, are marked ⟲ on the quota charts.
+
+## Notifications
+
+- A bell in the header keeps notifications until you mark them read.
+- Get notified when a provider resets a Claude or Codex quota early. Resets you spend yourself do not trigger this alert.
+
+## Reset grants
+
+- Choose which Claude reset grant to use from the reset list, instead of always using Anthropic's default.
+- Optionally let TRouter use reset grants before they expire (**Settings → Routing Strategy**, off by default). With the Reset first strategy, traffic goes to an account 24 h before its grant expires. TRouter spends the grant when the window it clears is 98% used, or 15 min before it expires, and notifies you each time. Claude Fable and other model-only grants are skipped unless you turn them on separately.
+
+## Dashboard
+
+- **Usage** is now the home page. Overview shows five summary cards, including quota left for each account, the provider topology, one chart with tokens and quota, and the request list. Details keeps the full charts and breakdown. Both tabs share the same filters.
+- **Endpoint & Key** moved into **Settings**. Old `/dashboard/endpoint` links still work.
+- Wide screens (1080p and above) show more charts and cards side by side.
+- Removed the 9Remote and 9English links.
+
+## Upgrade
+
+The database gains a `notifications` table at startup, and TRouter backs up the database first. Set `TROUTER_VERSION=0.1.2` to pin this release, then follow the [update instructions](./docker/README.md#update). Quota history starts when you upgrade, so quota charts are empty for older requests.
+
+Full diff: [v0.1.1…v0.1.2](https://github.com/tasarren/TRouter/compare/v0.1.1...v0.1.2).
+
 # v0.1.1 (2026-12-07) — TRouter
 
 ## Changed
