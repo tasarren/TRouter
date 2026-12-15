@@ -6,6 +6,7 @@ import Card from "@/shared/components/Card";
 import { fmtTokens } from "./UsageTable";
 import { SeriesChart, CHART_VIEWS, groupView, modelLabel, useSeries } from "./UsageChart";
 import RequestDetailsTab from "./RequestDetailsTab";
+import RequestsTable from "./RequestsTable";
 import { rangeParams, rangeLabel, fmtBucket, fmtCost, fmtPct, fmtDuration, cacheHitRate } from "./usageRange";
 
 const GRANULARITY = [
@@ -75,10 +76,11 @@ ChartCard.propTypes = { title: PropTypes.string.isRequired, children: PropTypes.
  * Details tab: KPIs, synced time-series charts (drag to zoom), a sortable breakdown and the
  * request list, all for one range and one set of filters.
  */
-export default function UsageAnalytics({ range, onRangeChange }) {
+export const EMPTY_FILTERS = { provider: "", account: "", model: "", status: "" };
+
+export default function UsageAnalytics({ range, onRangeChange, filters, onFiltersChange }) {
   const [bucket, setBucket] = useState("");
   const [groupBy, setGroupBy] = useState("model");
-  const [filters, setFilters] = useState({ provider: "", account: "", model: "", status: "" });
   const [sort, setSort] = useState({ key: "requests", dir: -1 });
   const [accountNames, setAccountNames] = useState({});
   const [zoomStack, setZoomStack] = useState([]);
@@ -92,7 +94,7 @@ export default function UsageAnalytics({ range, onRangeChange }) {
 
   const { data, loading, error } = useSeries(`/api/usage/series?${rangeParams(range, { ...filters, bucket, groupBy })}`);
 
-  const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value, ...(key === "provider" ? { account: "" } : {}) }));
+  const setFilter = (key, value) => onFiltersChange({ ...filters, [key]: value, ...(key === "provider" ? { account: "" } : {}) });
 
   const zoom = (from, to) => {
     setZoomStack((s) => [...s, range]);
@@ -161,7 +163,7 @@ export default function UsageAnalytics({ range, onRangeChange }) {
           </select>
         </label>
         {activeFilters && (
-          <button type="button" onClick={() => setFilters({ provider: "", account: "", model: "", status: "" })} className="text-xs text-primary hover:underline">
+          <button type="button" onClick={() => onFiltersChange(EMPTY_FILTERS)} className="text-xs text-primary hover:underline">
             Clear filters
           </button>
         )}
@@ -256,8 +258,10 @@ export default function UsageAnalytics({ range, onRangeChange }) {
             </div>
           </Card>
 
+          <RequestsTable range={range} filters={filters} accountNames={accountNames} title="Requests in range" />
+
           <div className="flex flex-col gap-2">
-            <h3 className="text-sm font-semibold text-text-main">Requests in range <span className="font-normal text-text-muted">(latest kept request details)</span></h3>
+            <h3 className="text-sm font-semibold text-text-main">Captured request bodies <span className="font-normal text-text-muted">(only when observability is on; latest kept)</span></h3>
             {/* key resets pagination when the range or provider changes */}
             <RequestDetailsTab key={`${data.from}-${data.to}-${filters.provider}`} from={data.from} to={data.to} provider={filters.provider} />
           </div>
@@ -270,4 +274,6 @@ export default function UsageAnalytics({ range, onRangeChange }) {
 UsageAnalytics.propTypes = {
   range: PropTypes.shape({ preset: PropTypes.string.isRequired, from: PropTypes.number, to: PropTypes.number }).isRequired,
   onRangeChange: PropTypes.func.isRequired,
+  filters: PropTypes.shape({ provider: PropTypes.string, account: PropTypes.string, model: PropTypes.string, status: PropTypes.string }).isRequired,
+  onFiltersChange: PropTypes.func.isRequired,
 };

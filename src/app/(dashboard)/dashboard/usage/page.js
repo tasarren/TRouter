@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
 import UsageStats from "@/shared/components/UsageStats";
-import UsageAnalytics from "./components/UsageAnalytics";
+import UsageAnalytics, { EMPTY_FILTERS } from "./components/UsageAnalytics";
 import RangePicker from "./components/RangePicker";
 import { DEFAULT_RANGE } from "./components/usageRange";
 
@@ -21,6 +21,8 @@ function UsageContent() {
   const router = useRouter();
 
   const [range, setRange] = useState(DEFAULT_RANGE);
+  // Shared by Overview and Details so switching tabs keeps the same view.
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   const tabFromUrl = searchParams.get("tab");
   const activeTab = tabFromUrl && ["overview", "logs", "details"].includes(tabFromUrl)
@@ -56,7 +58,7 @@ function UsageContent() {
         </Suspense>
       )}
       {activeTab === "logs" && <RequestLogger />}
-      {activeTab === "details" && <UsageAnalytics range={range} onRangeChange={setRange} />}
+      {activeTab === "details" && <UsageAnalytics range={range} onRangeChange={setRange} filters={filters} onFiltersChange={setFilters} />}
     </div>
   );
 }

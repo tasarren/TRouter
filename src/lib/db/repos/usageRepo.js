@@ -768,9 +768,8 @@ function addMetrics(target, row) {
  * latency percentiles and a per-group split (`groupBy`). Also returns totals and a
  * per-group breakdown for the whole range. Failed requests count only as errors.
  */
-export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", groupBy = "model" }) {
-  const db = await getAdapter();
-  const step = pickBucketMs(to - from, bucketMs);
+// WHERE clause shared by the series and the request list.
+function seriesFilter({ from, to, provider, connectionId, model, status }) {
   const conds = ["timestamp >= ?", "timestamp <= ?"];
   const args = [new Date(from).toISOString(), new Date(to).toISOString()];
   if (provider) { conds.push("provider = ?"); args.push(provider); }
@@ -778,7 +777,13 @@ export async function getUsageSeries({ from, to, bucketMs = null, provider = "",
   if (model) { conds.push("model = ?"); args.push(model); }
   if (status === "error") conds.push("status = 'error'");
   if (status === "ok") conds.push("COALESCE(status, 'ok') != 'error'");
-  const where = conds.join(" AND ");
+  return { where: conds.join(" AND "), args };
+}
+
+export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", groupBy = "model" }) {
+  const db = await getAdapter();
+  const step = pickBucketMs(to - from, bucketMs);
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status });
   const bucketSql = `CAST((julianday(timestamp) - julianday(?)) * 86400000.0 / ? AS INTEGER)`;
   const bucketArgs = [new Date(from).toISOString(), step];
   const key = groupKeySql(groupBy);
@@ -846,6 +851,107 @@ export async function getUsageSeries({ from, to, bucketMs = null, provider = "",
       .map(([k, m]) => ({ key: k, ...m, ...latencyStats(...(lat.groups.get(k) || [[], []])) }))
       .sort((a, b) => b.requests - a.requests),
   };
+}
+
+// ── Request list (permanent, from usageHistory) ───────────────────────
+
+/** "5h=0.24@1797175800;7d=0.25@..." -> { "5h": { used, resetAt(ms) } }. Empty on bad input. */
+export function parseQuota(text) {
+  const out = {};
+  for (const part of String(text || "").split(";")) {
+    const m = /^([\w]+)=([\d.]*)@(\d*)$/.exec(part);
+    if (m && m[2] !== "") out[m[1]] = { used: Number(m[2]), resetAt: m[3] ? Number(m[3]) * 1000 : null };
+  }
+  return out;
+}
+
+const parseMeta = (meta) => { try { return JSON.parse(meta || "{}") || {}; } catch { return {}; } };
+
+// Relative quota weight of each token type, used only to split a measured quota rise between
+// the requests that caused it. ponytail: rough Anthropic price ratios (cache read 0.1x, cache
+// write 1.25x, output 5x input). Replace with per-provider weights fitted from the nerf charts.
+const QUOTA_WEIGHTS = { uncached: 1, cached: 0.1, cacheWrite: 1.25, output: 5 };
+function quotaWeight(r) {
+  const uncached = Math.max(0, (r.promptTokens || 0) - (r.cachedTokens || 0) - (r.cacheWriteTokens || 0));
+  return uncached * QUOTA_WEIGHTS.uncached + (r.cachedTokens || 0) * QUOTA_WEIGHTS.cached
+    + (r.cacheWriteTokens || 0) * QUOTA_WEIGHTS.cacheWrite + (r.completionTokens || 0) * QUOTA_WEIGHTS.output;
+}
+
+// Same window cycle: Codex reset-at jitters by a second or two between responses.
+const sameWindow = (a, b) => a.resetAt === b.resetAt || (a.resetAt && b.resetAt && Math.abs(a.resetAt - b.resetAt) < 60_000);
+
+// Quota rise per window across consecutive rows of one account (falls = resets, ignored).
+export function quotaRise(rows) {
+  const rise = {};
+  let prev = null;
+  for (const r of rows) {
+    const m = parseMeta(r.meta);
+    const before = parseQuota(m.quotaBefore);
+    const after = parseQuota(m.quotaAfter);
+    for (const [k, w] of Object.entries(after)) {
+      const base = prev?.[k] ?? before[k];
+      if (base && w.used > base.used && sameWindow(w, base)) rise[k] = (rise[k] || 0) + (w.used - base.used);
+    }
+    prev = after;
+  }
+  return rise;
+}
+
+const REQUEST_SORTS = { timestamp: "timestamp", input: "promptTokens", output: "completionTokens", cost: "cost", latency: "latencyMs" };
+const HOUR_SPLIT_MS = HOUR_MS;
+
+/**
+ * Paginated requests from usageHistory with the series filters. Each row carries
+ * `quotaAfter` (levels after it: the next row on the same account, since headers lag one
+ * request) and `quotaUsed` (≈ share of the measured quota rise in its hour, by token weight).
+ */
+export async function getUsageRequests({ from, to, provider = "", connectionId = "", model = "", status = "", page = 1, pageSize = 20, sort = "timestamp", dir = "desc" }) {
+  const db = await getAdapter();
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status });
+  const order = `${REQUEST_SORTS[sort] || "timestamp"} ${dir === "asc" ? "ASC" : "DESC"}, id DESC`;
+  const total = db.get(`SELECT COUNT(*) AS c FROM usageHistory WHERE ${where}`, args)?.c || 0;
+  const rows = db.all(
+    `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, cachedTokens, cacheWriteTokens,
+       completionTokens, reasoningTokens, cost, status, statusCode, ttftMs, latencyMs, meta
+     FROM usageHistory WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    [...args, pageSize, (page - 1) * pageSize]
+  );
+
+  const hourCache = new Map();
+  const hourRows = (conn, ts) => {
+    const start = Math.floor(Date.parse(ts) / HOUR_SPLIT_MS) * HOUR_SPLIT_MS;
+    const key = `${conn}|${start}`;
+    if (!hourCache.has(key)) {
+      const list = db.all(
+        `SELECT id, promptTokens, cachedTokens, cacheWriteTokens, completionTokens, meta FROM usageHistory
+         WHERE connectionId = ? AND timestamp >= ? AND timestamp < ? AND COALESCE(status, 'ok') != 'error' ORDER BY id`,
+        [conn, new Date(start).toISOString(), new Date(start + HOUR_SPLIT_MS).toISOString()]
+      );
+      const weight = list.reduce((s, r) => s + quotaWeight(r), 0);
+      hourCache.set(key, { rise: quotaRise(list), weight });
+    }
+    return hourCache.get(key);
+  };
+
+  const items = rows.map((r) => {
+    const meta = parseMeta(r.meta);
+    const { meta: _drop, ...row } = r;
+    if (!r.connectionId || !meta.quotaAfter) return { ...row, quotaAfter: null, quotaUsed: null };
+    const next = db.get(
+      `SELECT meta FROM usageHistory WHERE connectionId = ? AND id > ? AND meta LIKE '%quotaAfter%' ORDER BY id LIMIT 1`,
+      [r.connectionId, r.id]
+    );
+    const quotaAfter = parseQuota(next ? parseMeta(next.meta).quotaAfter : meta.quotaAfter);
+    let quotaUsed = null;
+    if (r.status !== "error") {
+      const hour = hourRows(r.connectionId, r.timestamp);
+      const share = hour.weight > 0 ? quotaWeight(r) / hour.weight : 0;
+      quotaUsed = Object.fromEntries(Object.keys(quotaAfter).map((k) => [k, (hour.rise[k] || 0) * share]));
+    }
+    return { ...row, quotaAfter, quotaUsed, quotaPending: !next };
+  });
+
+  return { items, total, page, pageSize };
 }
 
 function formatLogDate(date = new Date()) {
