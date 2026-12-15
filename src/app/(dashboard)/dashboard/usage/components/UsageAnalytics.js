@@ -159,7 +159,7 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
         !error && <div className="flex h-48 items-center justify-center text-sm text-text-muted">Loading...</div>
       ) : (
         <div className={`flex min-w-0 flex-col gap-4 ${loading ? "opacity-60 transition-opacity" : ""}`}>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 3xl:grid-cols-12">
             <Kpi label="Requests" value={fmtTokens(t.requests)} sub={`${fmtTokens(t.requests - t.errors)} ok`} />
             <Kpi label="Failed" value={fmtTokens(t.errors)} sub={`${fmtPct(t.requests ? t.errors / t.requests : null)} fail rate`} tone={t.errors ? "text-red-500" : undefined} />
             <Kpi label="Input" value={fmtTokens(t.input)} sub={`${fmtTokens(t.reasoning)} reasoning out`} />
@@ -174,7 +174,7 @@ export default function UsageAnalytics({ range, onRangeChange, filters, onFilter
             <Kpi label="TTFT p95" value={fmtDuration(t.ttftP95)} />
           </div>
 
-          <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2 3xl:grid-cols-3">
             <ChartCard title="Tokens by type"><SeriesChart data={data} view={CHART_VIEWS.tokens} syncId="usage" onZoom={zoom} /></ChartCard>
             <ChartCard title="Cache hit rate"><SeriesChart data={data} view={CHART_VIEWS.cache} syncId="usage" onZoom={zoom} /></ChartCard>
             <ChartCard title="Requests"><SeriesChart data={data} view={CHART_VIEWS.requests} syncId="usage" onZoom={zoom} /></ChartCard>

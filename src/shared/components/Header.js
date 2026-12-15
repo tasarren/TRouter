@@ -143,13 +143,6 @@ const getPageInfo = (pathname) => {
       icon: "extension",
       breadcrumbs: [],
     };
-  if (pathname.includes("/endpoint"))
-    return {
-      title: "Endpoint",
-      description: "API endpoint configuration",
-      icon: "api",
-      breadcrumbs: [],
-    };
   if (pathname.includes("/profile"))
     return {
       title: "Settings",

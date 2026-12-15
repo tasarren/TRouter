@@ -1,7 +1,6 @@
-import { getMachineId } from "@/shared/utils/machine";
-import EndpointPageClient from "./EndpointPageClient";
+import { redirect } from "next/navigation";
 
-export default async function EndpointPage() {
-  const machineId = await getMachineId();
-  return <EndpointPageClient machineId={machineId} />;
+// Endpoint & Key lives in Settings now; keep old links working.
+export default function EndpointPage() {
+  redirect("/dashboard/profile?section=endpoint");
 }

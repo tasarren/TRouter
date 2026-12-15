@@ -134,6 +134,11 @@ select {
   color: var(--color-text-main);
 }
 
+/* 2k/4k dashboards: extra breakpoint for wide grids. */
+@theme {
+  --breakpoint-3xl: 137.5rem; /* 2200px */
+}
+
 @theme inline {
   /* Brand scale */
   --color-brand-50: var(--color-brand-50);

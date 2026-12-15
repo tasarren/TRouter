@@ -141,6 +141,7 @@ export default function UsageOverview({ range, filters, onFiltersChange }) {
         <QuotaLeft data={data} accountNames={accountNames} />
       </div>
 
+      <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       {/* Mount once the provider list is known: the graph fits its view on first layout. */}
       {connections ? (
         <ProviderTopology
@@ -179,6 +180,7 @@ export default function UsageOverview({ range, filters, onFiltersChange }) {
           <div className="flex h-48 items-center justify-center text-sm text-text-muted">Loading...</div>
         )}
       </Card>
+      </div>
 
       <RequestsTable range={range} filters={filters} accountNames={accountNames} compact title="Recent requests" />
     </div>
