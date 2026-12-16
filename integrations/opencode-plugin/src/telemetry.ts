@@ -16,6 +16,8 @@ export interface TelemetryOptions {
   key: string
   /** TRouter provider base URLs whose calls must not be reported again. */
   routerURLs: string[]
+  /** OpenCode provider IDs that point at TRouter; their steps are never direct. */
+  routerProviders?: string[]
 }
 
 export interface TelemetryQuotaWindow {
@@ -699,6 +701,7 @@ export async function registerTelemetry(
 ): Promise<() => void> {
   const { baseURL, key } = options
   const skipBases = parseSkipBases(baseURL, Array.isArray(options.routerURLs) ? options.routerURLs : [])
+  const routerProviders = new Set(Array.isArray(options.routerProviders) ? options.routerProviders : [])
   const ingestURL = `${String(baseURL ?? "").replace(/\/+$/, "")}/trouter/usage/ingest`
 
   const pendingSteps = new Map<string, PendingStep>()
@@ -853,6 +856,8 @@ export async function registerTelemetry(
     const assistantMessageID = stringField(event.data, "assistantMessageID")
     const model = modelOf(event.data.model)
     if (!sessionID || !assistantMessageID || !model) return
+    // Providers this plugin registered for TRouter already go through TRouter: never report them as direct.
+    if (routerProviders.has(model.providerID)) return
     const startedRaw = event.data.started
     const started =
       isFiniteNumber(startedRaw) && startedRaw >= 0

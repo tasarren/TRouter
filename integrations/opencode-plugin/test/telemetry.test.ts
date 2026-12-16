@@ -1242,3 +1242,21 @@ test("bounds queued records and sends batches of at most 100", async () => {
     h.restore()
   }
 })
+
+test("never reports steps on providers registered for TRouter", async () => {
+  const posts: unknown[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => { posts.push(JSON.parse(init?.body ?? "{}")); return new Response("{}") }) as typeof fetch
+  let emit: ((event: unknown) => void) | undefined
+  const events = { [Symbol.asyncIterator]() { return { next: () => new Promise((resolve) => { emit = (value) => resolve({ value, done: false }) }), return: async () => ({ value: undefined, done: true }) } } }
+  const { registerTelemetry } = await import("../src/telemetry.ts")
+  const stop = await registerTelemetry({ session: { hook: async () => ({}) }, event: { subscribe: () => events } } as never,
+    { baseURL: "http://127.0.0.1:1/v1", key: "k", routerURLs: [], routerProviders: ["local"] })
+  try {
+    const step = (type: string, data: object) => { emit?.({ id: `${type}-1`, type, created: 2, data: { sessionID: "s", assistantMessageID: "m", ...data } }) }
+    await new Promise((r) => setTimeout(r, 0)); step("session.step.started", { model: { providerID: "local", id: "Senior" }, started: 1 })
+    await new Promise((r) => setTimeout(r, 0)); step("session.step.ended", { tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } })
+    await new Promise((r) => setTimeout(r, 1200))
+    assert.equal(posts.length, 0)
+  } finally { stop(); globalThis.fetch = original }
+})

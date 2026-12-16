@@ -60,7 +60,7 @@ export default Plugin.define({
       if (last.size > 256 && !oldest.done) last.delete(oldest.value);
     });
     const telemetry = url && key && options.enabled === true
-      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs: [...providers.map((provider) => provider.url), url] })
+      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs: [...providers.map((provider) => provider.url), url], routerProviders: providers.map((provider) => provider.id) })
       : undefined;
     return async () => {
       if (typeof telemetry === "function") await telemetry();
