@@ -836,12 +836,15 @@ export async function getUsageSeries({ from, to, bucketMs = null, provider = "",
   }
   buckets.forEach((b, i) => Object.assign(b, latencyStats(...(lat.buckets.get(i) || [[], []]))));
 
-  // Filter options for the whole range, independent of the active filters.
+  // Filter options for the whole range. Providers ignore the active filters; models and accounts
+  // follow the selected provider. Accounts list only connections that still exist.
   const facets = { providers: [], models: [], accounts: [] };
   const seen = { providers: new Set(), models: new Set(), accounts: new Set() };
+  const live = new Set(db.all(`SELECT id FROM providerConnections`).map((r) => r.id));
   for (const r of db.all(`SELECT DISTINCT provider, model, connectionId FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?`, args.slice(0, 2))) {
-    for (const [k, v] of [["providers", r.provider], ["models", r.model], ["accounts", r.connectionId]]) {
-      if (v && !seen[k].has(v)) { seen[k].add(v); facets[k].push(v); }
+    const inProvider = !provider || r.provider === provider;
+    for (const [k, v, keep] of [["providers", r.provider, true], ["models", r.model, inProvider], ["accounts", r.connectionId, inProvider && live.has(r.connectionId)]]) {
+      if (v && keep && !seen[k].has(v)) { seen[k].add(v); facets[k].push(v); }
     }
   }
   for (const list of Object.values(facets)) list.sort();

@@ -141,3 +141,30 @@ describe("Schema migrations", () => {
     expect(idx).toContain("idx_pn_type");
   });
 });
+
+describe("Google AI Ultra pilot rename", () => {
+  it("moves old google-ai-plan rows and daily rollups under antigravity on boot", async () => {
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    let db = await getAdapter();
+    db.run(`INSERT INTO usageHistory(timestamp, provider, model, connectionId, promptTokens, completionTokens, meta, externalEventId) VALUES
+      ('2026-12-16T18:00:00Z','google-ai-plan','gemini-4-neon',NULL,10,1,'{"source":"opencode"}','old-1'),
+      ('2026-12-16T19:00:00Z','antigravity','gemini-4-neon','agy-1',5,1,'{"source":"opencode","channel":"google-ai-plan"}','new-1')`);
+    db.run(`INSERT INTO usageDaily(dateKey, data) VALUES('2026-12-16', ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [JSON.stringify({
+      requests: 2, byProvider: { "google-ai-plan": { requests: 1, promptTokens: 10 }, antigravity: { requests: 1, promptTokens: 5 } },
+      byModel: { "gemini-4-neon|google-ai-plan": { requests: 1, promptTokens: 10, provider: "google-ai-plan" } },
+    })]);
+    // Boot twice more on the same file: the rename runs once and is idempotent.
+    for (let i = 0; i < 2; i++) {
+      db.close();
+      delete global._dbAdapter;
+      vi.resetModules();
+      db = await (await import("@/lib/db/driver.js")).getAdapter();
+    }
+    expect(db.all(`SELECT provider, connectionId, json_extract(meta, '$.channel') AS channel FROM usageHistory WHERE externalEventId = 'old-1'`).map((r) => ({ ...r })))
+      .toEqual([{ provider: "antigravity", connectionId: "agy-1", channel: "google-ai-plan" }]);
+    const day = JSON.parse(db.get(`SELECT data FROM usageDaily WHERE dateKey = '2026-12-16'`).data);
+    expect(Object.keys(day.byProvider)).toEqual(["antigravity"]);
+    expect(day.byProvider.antigravity).toMatchObject({ requests: 2, promptTokens: 15 });
+    expect(day.byModel).toEqual({ "gemini-4-neon|antigravity": { requests: 1, promptTokens: 10, provider: "antigravity" } });
+  });
+});

@@ -6,6 +6,7 @@ import { publishUsageRows, writeUsageRow } from "./usageRepo.js";
 import { writeNotification } from "./notificationsRepo.js";
 
 const PILOT_ENDS_AT = Date.UTC(2027, 0, 9);
+const GOOGLE_PILOT = "google-ai-plan";
 const HOUR_MS = 3600000;
 
 export async function ingestExternalUsage(events, now = Date.now()) {
@@ -22,21 +23,24 @@ export async function ingestExternalUsage(events, now = Date.now()) {
     for (const event of events) {
       if (routed(event.model)) { skipped++; continue; }
       const account = matchAccount(db, event);
+      // Google AI Ultra pilot usage is Antigravity-account usage on a separate allowance: store it under
+      // "antigravity" so charts, filters and the account group it with the account; meta.channel keeps it apart.
+      const pilot = event.provider === GOOGLE_PILOT;
       const entry = {
-        timestamp: new Date(event.at).toISOString(), provider: event.provider, model: event.model,
+        timestamp: new Date(event.at).toISOString(), provider: pilot ? "antigravity" : event.provider, model: event.model,
         connectionId: account?.id, status: event.status, latency: { total: event.durationMs },
         tokens: {
           prompt_tokens: event.input, completion_tokens: event.output, cached_tokens: event.cached,
           cache_creation_input_tokens: event.cacheWrite, reasoning_tokens: event.reasoning,
         },
         // Never set quotaAfter: TRouter seeds its live routing/reset state from that field.
-        meta: { source: "opencode", harness: "opencode", externalQuota: event.quota, externalLimit: event.limit },
+        meta: { source: "opencode", harness: "opencode", ...(pilot ? { channel: GOOGLE_PILOT } : {}), externalQuota: event.quota, externalLimit: event.limit },
       };
       const id = createHash("sha256").update(event.id).digest("hex");
       if (!writeUsageRow(db, entry, id)) continue;
       inserted.push(entry);
       // The pilot can only be used directly (its own quota), so it is not "outside TRouter" misuse.
-      if (!account || event.provider === "google-ai-plan") continue;
+      if (!account || pilot) continue;
       const group = byAccount.get(account.id) ?? { account, count: 0, tokens: 0, from: event.at, to: event.at };
       group.count++;
       group.tokens += event.input + event.output;
@@ -64,7 +68,7 @@ function matchAccount(db, { provider, accountId }) {
   if (!accountId) return null;
   // Google AI Ultra pilot: the plugin sends sha256(lowercased sign-in email); match the Antigravity
   // account with the same Google email. Its pilot allowance shows as a separate line on that card.
-  if (provider === "google-ai-plan") {
+  if (provider === GOOGLE_PILOT) {
     if (!/^[0-9a-f]{64}$/.test(accountId)) return null;
     const rows = db.all(`SELECT id, name, email FROM providerConnections WHERE provider = 'antigravity' AND email IS NOT NULL`)
       .filter((row) => emailHash(row.email) === accountId);
@@ -80,7 +84,7 @@ function matchAccount(db, { provider, accountId }) {
   return rows.length === 1 ? rows[0] : null;
 }
 
-const GOOGLE_REPORTS = "provider = 'google-ai-plan' AND externalEventId IS NOT NULL";
+const GOOGLE_REPORTS = `externalEventId IS NOT NULL AND json_extract(meta, '$.channel') = '${GOOGLE_PILOT}'`;
 
 function googleSummary(db, now) {
   const date = new Date(now);

@@ -65,7 +65,8 @@ it("matches Google AI Ultra reports to the Antigravity account by email hash, wi
     const hash = createHash("sha256").update("ultra@example.test").digest("hex");
     const google = { ...event, id: "agy-match", provider: "google-ai-plan", model: "gemini-4-neon", accountId: hash, quota: undefined };
     expect(await (await ingest([google, { ...google, id: "agy-raw", accountId: "ultra@example.test" }])).json()).toEqual({ accepted: 2, duplicates: 0 });
-    expect(adapter.all("SELECT connectionId FROM usageHistory WHERE provider = 'google-ai-plan' ORDER BY id").map((r) => r.connectionId)).toEqual(["agy-1", null]);
+    expect(adapter.all("SELECT provider, connectionId, json_extract(meta, '$.channel') AS channel FROM usageHistory ORDER BY id").map((r) => ({ ...r })))
+      .toEqual([{ provider: "antigravity", connectionId: "agy-1", channel: "google-ai-plan" }, { provider: "antigravity", connectionId: null, channel: "google-ai-plan" }]);
     expect(adapter.get("SELECT COUNT(*) AS n FROM notifications").n).toBe(0);
     expect((await (await getSummary()).json()).google.connectionId).toBe("agy-1");
   } finally {

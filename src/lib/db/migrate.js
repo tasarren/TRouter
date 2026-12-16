@@ -256,6 +256,35 @@ export async function runMigrationOnce(adapter) {
   adapter.get(`EXPLAIN INSERT INTO usageHistory(timestamp, externalEventId) VALUES(NULL, NULL)
                ON CONFLICT(externalEventId) DO NOTHING`);
 
+  // Google AI Ultra pilot rows were first stored as provider "google-ai-plan". They are Antigravity-account
+  // usage on a separate allowance: move them under "antigravity" (meta.channel keeps them apart) and give
+  // unmatched ones the account later pilot rows matched. Idempotent: no rows match after the first boot.
+  const pilotOwner = adapter.get(`SELECT connectionId FROM usageHistory WHERE externalEventId IS NOT NULL
+    AND connectionId IS NOT NULL AND (provider = 'google-ai-plan' OR json_extract(meta, '$.channel') = 'google-ai-plan')
+    ORDER BY id DESC LIMIT 1`)?.connectionId ?? null;
+  adapter.run(`UPDATE usageHistory SET provider = 'antigravity', connectionId = COALESCE(connectionId, ?),
+    meta = json_set(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.channel', 'google-ai-plan')
+    WHERE externalEventId IS NOT NULL AND provider = 'google-ai-plan'`, [pilotOwner]);
+  // Same rename in the daily rollups (provider keys and "model|provider" style keys).
+  for (const { dateKey, data } of adapter.all(`SELECT dateKey, data FROM usageDaily WHERE data LIKE '%google-ai-plan%'`)) {
+    let day;
+    try { day = JSON.parse(data); } catch { continue; }
+    for (const group of ["byProvider", "byModel", "byAccount", "byApiKey", "byEndpoint"]) {
+      const counters = day[group];
+      if (!counters || typeof counters !== "object") continue;
+      for (const [key, value] of Object.entries(counters)) {
+        const renamed = key === "google-ai-plan" ? "antigravity" : key.replace(/\|google-ai-plan$/, "|antigravity");
+        if (value?.provider === "google-ai-plan") value.provider = "antigravity";
+        if (renamed === key) continue;
+        const target = counters[renamed];
+        if (target) for (const k of ["requests", "promptTokens", "completionTokens", "cachedTokens", "cost"]) target[k] = (target[k] || 0) + (value[k] || 0);
+        else counters[renamed] = value;
+        delete counters[key];
+      }
+    }
+    adapter.run(`UPDATE usageDaily SET data = ? WHERE dateKey = ?`, [JSON.stringify(day), dateKey]);
+  }
+
   // Stamp the schema version we just reached so future boots skip re-backup.
   setMetaSync(adapter, "backupSchemaVersion", SCHEMA_VERSION);
 

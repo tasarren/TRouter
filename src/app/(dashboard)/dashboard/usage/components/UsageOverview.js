@@ -78,21 +78,6 @@ export default function UsageOverview({ range, filters, onFiltersChange }) {
   const [bucket, setBucket] = useState("");
   const [view, setView] = useState("tokens");
   const [connections, setConnections] = useState(null);
-  const [google, setGoogle] = useState(null);
-
-  useEffect(() => {
-    if (filters.source === "trouter" || (filters.provider && filters.provider !== "google-ai-plan")) return;
-    const controller = new AbortController();
-    const refresh = () => fetch("/api/usage/external-summary", { signal: controller.signal })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => {
-        if (!controller.signal.aborted) setGoogle(data?.google ? { ...data.google, pilotEnded: Date.now() >= data.google.pilotEndsAt } : null);
-      })
-      .catch(() => {});
-    void refresh();
-    const timer = setInterval(refresh, 60_000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [filters.source, filters.provider]);
   const [live, setLive] = useState({ activeRequests: [], recentRequests: [], errorProvider: "" });
 
   useEffect(() => {
@@ -155,25 +140,6 @@ export default function UsageOverview({ range, filters, onFiltersChange }) {
         <Stat label="Est. cost" value={t ? fmtCost(t.cost) : "—"} sub="API-priced; not subscription billing" tone="text-warning" />
         <QuotaLeft data={data} accountNames={accountNames} />
       </div>
-
-      {google && (google.models?.length > 0 || google.limit) && filters.source !== "trouter" && (!filters.provider || filters.provider === "google-ai-plan") && (
-        <Card className="flex min-w-0 flex-col gap-2 p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">Google AI Ultra (OpenCode)</h3>
-            <span className="rounded bg-primary/10 px-2 py-0.5 text-xs text-primary">
-              {google.pilotEnded ? "Pilot ended" : "Beta · ends Jan 9, 2027"}
-            </span>
-          </div>
-          <p className="text-xs text-text-muted">Reported this month: {fmtTokens(google.input)} input · {fmtTokens(google.output)} output. Remaining allowance unavailable.</p>
-          {google.limit && <p className="text-xs text-text-muted">
-            {google.limit.kind === "allowance" ? "Monthly allowance reached" : "Burst limit observed"}
-            {google.limit.resetAt ? ` · resets ${new Date(google.limit.resetAt).toLocaleString()}` : ""}
-          </p>}
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
-            {google.models?.map(({ model, input, output }) => <li key={model}>{model}: {fmtTokens(input)} in · {fmtTokens(output)} out</li>)}
-          </ul>
-        </Card>
-      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       {/* Mount once the provider list is known: the graph fits its view on first layout. */}
