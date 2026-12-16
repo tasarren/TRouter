@@ -57,6 +57,22 @@ it("fails closed and rejects unknown data, oversized bodies, and invalid numbers
   expect((await dashboard()).status).toBe(401);
 });
 
+it("matches Google AI Ultra reports to the Antigravity account by email hash, without a misuse notification", async () => {
+  const { createHash } = await import("node:crypto");
+  adapter.run(`INSERT INTO providerConnections (id, provider, authType, name, email, data, createdAt, updatedAt)
+    VALUES ('agy-1','antigravity','oauth','Ultra fixture','Ultra@Example.test','{}',datetime('now'),datetime('now'))`);
+  try {
+    const hash = createHash("sha256").update("ultra@example.test").digest("hex");
+    const google = { ...event, id: "agy-match", provider: "google-ai-plan", model: "gemini-4-neon", accountId: hash, quota: undefined };
+    expect(await (await ingest([google, { ...google, id: "agy-raw", accountId: "ultra@example.test" }])).json()).toEqual({ accepted: 2, duplicates: 0 });
+    expect(adapter.all("SELECT connectionId FROM usageHistory WHERE provider = 'google-ai-plan' ORDER BY id").map((r) => r.connectionId)).toEqual(["agy-1", null]);
+    expect(adapter.get("SELECT COUNT(*) AS n FROM notifications").n).toBe(0);
+    expect((await (await getSummary()).json()).google.connectionId).toBe("agy-1");
+  } finally {
+    adapter.run("DELETE FROM usageHistory"); adapter.run("DELETE FROM usageDaily"); adapter.run("DELETE FROM providerConnections WHERE id = 'agy-1'");
+  }
+});
+
 it("drops reports for models named like a TRouter combo", async () => {
   adapter.run(`INSERT INTO combos (id, name, models, createdAt, updatedAt) VALUES ('combo-1', 'Senior', '[]', datetime('now'), datetime('now'))`);
   try {

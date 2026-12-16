@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
@@ -68,10 +69,25 @@ export default Plugin.define({
         if (target && routerURLs.includes(target)) routerProviders.add(provider.id);
       }
     });
+    // Google AI Ultra pilot sign-in: OpenCode labels the connection with the Google email. Send only
+    // its SHA-256 so TRouter can match the Antigravity account with the same email.
+    const providerAccounts = new Map<string, string>();
+    const refreshGoogle = async () => {
+      try {
+        const connection = await ctx.integration.connection.active("google-ai-plan");
+        const label = connection?.type === "credential" ? connection.label.trim().toLowerCase() : "";
+        if (label.includes("@")) providerAccounts.set("google-ai-plan", createHash("sha256").update(label).digest("hex"));
+        else providerAccounts.delete("google-ai-plan");
+      } catch { /* No sign-in or older OpenCode: Google rows stay unmatched. */ }
+    };
+    await refreshGoogle();
+    const googleTimer = setInterval(refreshGoogle, 5 * 60_000);
+    googleTimer.unref?.();
     const telemetry = url && key && options.enabled === true
-      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs, routerProviders })
+      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs, routerProviders, providerAccounts })
       : undefined;
     return async () => {
+      clearInterval(googleTimer);
       if (typeof telemetry === "function") await telemetry();
       await Promise.all([registration.dispose(), hook.dispose()]);
     };

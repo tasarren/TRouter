@@ -46,6 +46,7 @@ import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { usePrivate } from "@/store/privacyStore";
+import { fmtTokens } from "../usageRange";
 
 // Maps the stored providerSpecificData.authMethod to a human label for Kiro.
 // Values come from the Kiro connect flows: builder-id/idc (device code),
@@ -176,6 +177,18 @@ export default function ProviderLimits() {
   const [togglingId, setTogglingId] = useState(null);
   const [resettingLimitId, setResettingLimitId] = useState(null);
   const [resetConfirmState, setResetConfirmState] = useState(null);
+  // Google AI Ultra pilot usage reported by the OpenCode plugin, shown on the matching Antigravity card.
+  const [googlePilot, setGooglePilot] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/usage/external-summary", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.google) setGooglePilot({ ...d.google, pilotEnded: Date.now() >= d.google.pilotEndsAt });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
@@ -1399,6 +1412,25 @@ export default function ProviderLimits() {
                     }
                     onHideQuota={(quotaRow) => handleHideQuota(conn.provider, quotaRow)}
                   />
+                )}
+                {googlePilot && googlePilot.connectionId === conn.id && (
+                  <div className="mt-2 border-t border-black/5 px-1 pt-2 text-[11px] text-text-muted dark:border-white/5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-text-primary">Third-party apps (OpenCode)</span>
+                      <span className="rounded bg-primary/10 px-1.5 text-[10px] text-primary">
+                        {googlePilot.pilotEnded ? "Pilot ended" : "Beta · ends Jan 9, 2027"}
+                      </span>
+                    </div>
+                    <p>
+                      Separate allowance from Antigravity. This month: {fmtTokens(googlePilot.input)} in · {fmtTokens(googlePilot.output)} out. Remaining % unavailable.
+                    </p>
+                    {googlePilot.limit && (
+                      <p className="text-amber-600 dark:text-amber-400">
+                        {googlePilot.limit.kind === "allowance" ? "Monthly allowance reached" : "Burst limit hit"}
+                        {googlePilot.limit.resetAt ? ` · resets ${formatCreditDate(new Date(googlePilot.limit.resetAt).toISOString())}` : ""}
+                      </p>
+                    )}
+                  </div>
                 )}
                 {quota?.raw?.summary && !error && !isLoading && (
                   <p className="mt-2 px-1 text-[10px] leading-relaxed text-text-muted">

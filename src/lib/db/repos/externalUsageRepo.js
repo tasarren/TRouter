@@ -35,7 +35,8 @@ export async function ingestExternalUsage(events, now = Date.now()) {
       const id = createHash("sha256").update(event.id).digest("hex");
       if (!writeUsageRow(db, entry, id)) continue;
       inserted.push(entry);
-      if (!account) continue;
+      // The pilot can only be used directly (its own quota), so it is not "outside TRouter" misuse.
+      if (!account || event.provider === "google-ai-plan") continue;
       const group = byAccount.get(account.id) ?? { account, count: 0, tokens: 0, from: event.at, to: event.at };
       group.count++;
       group.tokens += event.input + event.output;
@@ -57,8 +58,19 @@ export async function ingestExternalUsage(events, now = Date.now()) {
   return { accepted: inserted.length, duplicates: events.length - inserted.length - skipped, ...(skipped ? { routed: skipped } : {}) };
 }
 
+const emailHash = (email) => createHash("sha256").update(String(email).trim().toLowerCase()).digest("hex");
+
 function matchAccount(db, { provider, accountId }) {
-  if (provider !== "codex" || !accountId) return null;
+  if (!accountId) return null;
+  // Google AI Ultra pilot: the plugin sends sha256(lowercased sign-in email); match the Antigravity
+  // account with the same Google email. Its pilot allowance shows as a separate line on that card.
+  if (provider === "google-ai-plan") {
+    if (!/^[0-9a-f]{64}$/.test(accountId)) return null;
+    const rows = db.all(`SELECT id, name, email FROM providerConnections WHERE provider = 'antigravity' AND email IS NOT NULL`)
+      .filter((row) => emailHash(row.email) === accountId);
+    return rows.length === 1 ? { id: rows[0].id, name: rows[0].name } : null;
+  }
+  if (provider !== "codex") return null;
   // Project only ID and name; do not load, inspect, or decode stored credentials.
   const rows = db.all(
     `SELECT id, name FROM providerConnections WHERE provider = 'codex'
@@ -85,7 +97,9 @@ function googleSummary(db, now) {
     [monthStart, to],
   );
   const limit = parseJson(latest?.meta, {})?.externalLimit;
+  const owner = db.get(`SELECT connectionId FROM usageHistory WHERE ${GOOGLE_REPORTS} AND connectionId IS NOT NULL ORDER BY id DESC LIMIT 1`);
   return {
+    ...(owner ? { connectionId: owner.connectionId } : {}),
     input: models.reduce((sum, m) => sum + m.input, 0), output: models.reduce((sum, m) => sum + m.output, 0),
     models, ...(limit && (!limit.resetAt || limit.resetAt > now) ? { limit } : {}), pilotEndsAt: PILOT_ENDS_AT,
   };

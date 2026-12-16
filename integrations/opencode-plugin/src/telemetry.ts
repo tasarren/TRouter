@@ -18,6 +18,8 @@ export interface TelemetryOptions {
   routerURLs: string[]
   /** OpenCode provider IDs that point at TRouter; their steps are never direct. */
   routerProviders?: readonly string[] | Set<string>
+  /** Account ID per provider when no transport signal has one, e.g. google-ai-plan email hash. */
+  providerAccounts?: Map<string, string>
 }
 
 export interface TelemetryQuotaWindow {
@@ -924,7 +926,8 @@ export async function registerTelemetry(
       ...tokens,
       status,
     }
-    if (observed?.accountId) record.accountId = observed.accountId
+    const accountId = observed?.accountId ?? options.providerAccounts?.get(provider)
+    if (accountId) record.accountId = accountId
     if (durationMs !== undefined) record.durationMs = durationMs
     if (observed?.quota?.length) record.quota = observed.quota
     if (limit) record.limit = limit
