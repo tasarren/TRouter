@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { baseURL, record, registerCatalog, sources } from "./catalog.ts";
 import { trouter } from "./rpc.ts";
@@ -28,7 +30,10 @@ export default Plugin.define({
     const options = record(record(ctx.options).telemetry);
     const url = baseURL(options.baseURL) ?? (options.baseURL === undefined ? providers[0]?.url : undefined);
     const keyEnv = options.keyEnv ?? "TROUTER_TELEMETRY_KEY";
-    const key = typeof keyEnv === "string" && /^[A-Z_][A-Z0-9_]*$/.test(keyEnv) ? process.env[keyEnv]?.trim() : undefined;
+    // keyFile wins: the background service may be spawned by a client whose environment predates the key.
+    const keyFile = typeof options.keyFile === "string" ? options.keyFile.replace(/^~(?=\/)/, homedir()) : undefined;
+    const fromFile = keyFile ? await readFile(keyFile, "utf8").then((text) => text.trim(), () => undefined) : undefined;
+    const key = fromFile || (typeof keyEnv === "string" && /^[A-Z_][A-Z0-9_]*$/.test(keyEnv) ? process.env[keyEnv]?.trim() : undefined);
     const registration = await ctx.rpc.register(trouter, {
       last: async (input) => last.get(String(record(input).sessionID ?? "")) ?? {},
       quota: async (_input, context) => {

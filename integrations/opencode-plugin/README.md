@@ -25,7 +25,7 @@ Install package dependencies with `npm install` in this directory. Add the absol
 }
 ```
 
-`TROUTER_BASE_URL` includes `/v1`. Use HTTPS for remote TRouter; HTTP is accepted only on loopback. Set a separate random `TROUTER_TELEMETRY_KEY` in the TRouter server environment and in the environment of the OpenCode server that runs the plugin. Set `keyEnv` to the variable name, not the secret or an `{env:…}` expression. This key is not an inference key. Keep it private: its holder can submit usage records and read quota summaries.
+`TROUTER_BASE_URL` includes `/v1`. Use HTTPS for remote TRouter; HTTP is accepted only on loopback. Set a separate random `TROUTER_TELEMETRY_KEY` in the TRouter server environment and in the environment of the OpenCode server that runs the plugin. Set `keyEnv` to the variable name, not the secret or an `{env:…}` expression. Or set `keyFile` to a mode-600 file holding the key (`~/` allowed); it wins over `keyEnv` and works even when the background service was started from a shell without the variable. This key is not an inference key. Keep it private: its holder can submit usage records and read quota summaries.
 
 Remove `telemetry` for model discovery and the served-model footer only. Remove `providers` for reporting without model discovery. Set `telemetry.enabled` to `false` to keep `/trouter-quota` without reporting direct calls.
 
