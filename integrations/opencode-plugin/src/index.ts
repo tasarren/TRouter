@@ -59,8 +59,17 @@ export default Plugin.define({
       const oldest = last.keys().next();
       if (last.size > 256 && !oldest.done) last.delete(oldest.value);
     });
+    // Every OpenCode provider that points at TRouter (ours or hand-configured) is routed traffic, never direct.
+    const routerURLs = [...providers.map((provider) => provider.url), ...(url ? [url] : [])];
+    const routerProviders = new Set<string>(providers.map((provider) => provider.id));
+    await ctx.provider.transform((editor) => {
+      for (const { provider } of editor.list()) {
+        const target = baseURL(record(provider.settings).baseURL);
+        if (target && routerURLs.includes(target)) routerProviders.add(provider.id);
+      }
+    });
     const telemetry = url && key && options.enabled === true
-      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs: [...providers.map((provider) => provider.url), url], routerProviders: providers.map((provider) => provider.id) })
+      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs, routerProviders })
       : undefined;
     return async () => {
       if (typeof telemetry === "function") await telemetry();

@@ -12,8 +12,15 @@ export async function ingestExternalUsage(events, now = Date.now()) {
   const db = await getAdapter();
   const inserted = [];
   const byAccount = new Map();
+  // Server-side guard against double counting: a model named like a TRouter combo was served by
+  // TRouter (which already logged it), so it is never direct. ponytail: combo names only; "alias/model"
+  // IDs are left to the plugin because direct OpenRouter IDs ("anthropic/…") look the same.
+  const combos = new Set(db.all("SELECT name FROM combos").map((row) => row.name));
+  const routed = (model) => combos.has(model);
+  let skipped = 0;
   db.transaction(() => {
     for (const event of events) {
+      if (routed(event.model)) { skipped++; continue; }
       const account = matchAccount(db, event);
       const entry = {
         timestamp: new Date(event.at).toISOString(), provider: event.provider, model: event.model,
@@ -47,7 +54,7 @@ export async function ingestExternalUsage(events, now = Date.now()) {
     }
   });
   publishUsageRows(inserted);
-  return { accepted: inserted.length, duplicates: events.length - inserted.length };
+  return { accepted: inserted.length, duplicates: events.length - inserted.length - skipped, ...(skipped ? { routed: skipped } : {}) };
 }
 
 function matchAccount(db, { provider, accountId }) {

@@ -17,7 +17,7 @@ export interface TelemetryOptions {
   /** TRouter provider base URLs whose calls must not be reported again. */
   routerURLs: string[]
   /** OpenCode provider IDs that point at TRouter; their steps are never direct. */
-  routerProviders?: string[]
+  routerProviders?: readonly string[] | Set<string>
 }
 
 export interface TelemetryQuotaWindow {
@@ -701,7 +701,8 @@ export async function registerTelemetry(
 ): Promise<() => void> {
   const { baseURL, key } = options
   const skipBases = parseSkipBases(baseURL, Array.isArray(options.routerURLs) ? options.routerURLs : [])
-  const routerProviders = new Set(Array.isArray(options.routerProviders) ? options.routerProviders : [])
+  // Live set: the caller may add providers found later (provider transforms rerun on reload).
+  const routerProviders = options.routerProviders instanceof Set ? options.routerProviders : new Set(options.routerProviders ?? [])
   const ingestURL = `${String(baseURL ?? "").replace(/\/+$/, "")}/trouter/usage/ingest`
 
   const pendingSteps = new Map<string, PendingStep>()

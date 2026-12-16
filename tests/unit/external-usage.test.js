@@ -57,6 +57,17 @@ it("fails closed and rejects unknown data, oversized bodies, and invalid numbers
   expect((await dashboard()).status).toBe(401);
 });
 
+it("drops reports for models named like a TRouter combo", async () => {
+  adapter.run(`INSERT INTO combos (id, name, models, createdAt, updatedAt) VALUES ('combo-1', 'Senior', '[]', datetime('now'), datetime('now'))`);
+  try {
+    expect(await (await ingest([{ ...event, id: "combo-step", provider: "local", model: "Senior", accountId: undefined }])).json())
+      .toEqual({ accepted: 0, duplicates: 0, routed: 1 });
+    expect(adapter.get("SELECT COUNT(*) AS n FROM usageHistory").n).toBe(0);
+  } finally {
+    adapter.run(`DELETE FROM combos WHERE id = 'combo-1'`);
+  }
+});
+
 it("stores direct reports once, matches only exact Codex IDs, and leaves routing quota untouched", async () => {
   const google = { ...event, provider: "google-ai-plan", id: "google", quota: undefined, limit: { kind: "allowance", resetAt }, model: "gemini-plan" };
   const batch = [event, { ...event, id: "stable-2" }, { ...event, id: "case", accountId: "Exact-id" }, { ...event, id: "email", accountId: "email@example.test" }, { ...event, id: "foreign", provider: "claude" }, google, { ...google, id: "not-plan", provider: "google", input: 100 }];
