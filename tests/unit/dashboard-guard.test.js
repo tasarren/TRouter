@@ -90,6 +90,17 @@ describe("dashboard guard public LLM API access", () => {
     expect(mocks.validateApiKey).not.toHaveBeenCalled();
   });
 
+  it("delegates only exact telemetry paths and methods to dedicated-key handlers", async () => {
+    for (const prefix of ["/v1", "/api/v1"]) {
+      for (const [endpoint, method] of [["ingest", "POST"], ["quota-summary", "GET"]]) {
+        const route = `${prefix}/trouter/usage/${endpoint}`;
+        expect(await proxy({ ...request(route), method })).toBe(mocks.nextResponse);
+        expect((await proxy({ ...request(`${route}/other`), method })).status).toBe(401);
+        expect((await proxy({ ...request(route), method: "DELETE" })).status).toBe(401);
+      }
+    }
+  });
+
   it("rejects remote rewritten public LLM API without API key", async () => {
     const response = await proxy(request("/api/v1/chat/completions", { host: "router.example.com" }));
 

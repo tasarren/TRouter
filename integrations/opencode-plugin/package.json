@@ -1,0 +1,25 @@
+{
+  "name": "@tasarren/trouter-opencode",
+  "version": "0.1.0",
+  "description": "TRouter model discovery, quota display, and optional usage reporting for OpenCode 2",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/index.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@opencode/plugin": "2.5.1",
+    "@opentui/solid": "^0.9.18",
+    "solid-js": "^1.9.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}

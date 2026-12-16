@@ -6,6 +6,7 @@ import Card from "@/shared/components/Card";
 import Pagination from "@/shared/components/Pagination";
 import { usePrivate } from "@/store/privacyStore";
 import { fmtTokens, rangeParams, fmtCost, fmtDuration } from "./usageRange";
+import { usageProviderLabel } from "./FilterBar";
 
 const WINDOW_ORDER = ["5h", "7d", "7d_oi"];
 const byWindow = (q) => Object.keys(q || {}).sort((a, b) => (WINDOW_ORDER.indexOf(a) + 1 || 9) - (WINDOW_ORDER.indexOf(b) + 1 || 9));
@@ -134,7 +135,8 @@ export default function RequestsTable({ range, filters, accountNames = {}, compa
                   <td className="whitespace-nowrap px-2 py-1.5 text-text-muted">{timeFmt.format(new Date(r.timestamp))}</td>
                   <td className="max-w-[200px] truncate px-2 py-1.5 font-mono" title={`${r.provider}/${r.model}`}>
                     {r.model}
-                    <span className="ml-1 text-[10px] text-text-muted">{r.provider}</span>
+                    <span className="ml-1 text-[10px] text-text-muted">{usageProviderLabel(r.provider)}</span>
+                    {r.source === "opencode" && <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary">Direct OpenCode</span>}
                   </td>
                   <td className="max-w-[140px] truncate px-2 py-1.5" title={r.connectionId || undefined}>{r.connectionId ? priv(accountNames[r.connectionId] || r.connectionId.slice(0, 8)) : "—"}</td>
                   <td className="px-2 py-1.5 text-right font-mono">{fmtTokens(r.promptTokens)}</td>

@@ -45,7 +45,7 @@ export async function handleSpike(event) {
   const to = new Date(event.at).toISOString();
   const rows = db.all(
     `SELECT id, timestamp, model, promptTokens, cachedTokens, cacheWriteTokens, completionTokens FROM usageHistory
-     WHERE connectionId = ? AND timestamp >= ? AND timestamp <= ? AND COALESCE(status, 'ok') != 'error' ORDER BY id`,
+     WHERE connectionId = ? AND externalEventId IS NULL AND timestamp >= ? AND timestamp <= ? AND COALESCE(status, 'ok') != 'error' ORDER BY id`,
     [event.connectionId, from, to]
   );
   const requests = rows.map((r) => ({ ...r, hit: r.promptTokens ? r.cachedTokens / r.promptTokens : null }));
@@ -71,7 +71,7 @@ async function seed() {
   const rows = db.all(
     `SELECT h.provider, h.connectionId, h.timestamp, h.meta FROM usageHistory h
      JOIN (SELECT connectionId, MAX(id) AS id FROM usageHistory
-           WHERE timestamp >= ? AND meta LIKE '%quotaAfter%' GROUP BY connectionId) last ON last.id = h.id`,
+           WHERE timestamp >= ? AND externalEventId IS NULL AND meta LIKE '%quotaAfter%' GROUP BY connectionId) last ON last.id = h.id`,
     [new Date(Date.now() - SEED_LOOKBACK_MS).toISOString()]
   );
   for (const r of rows) {

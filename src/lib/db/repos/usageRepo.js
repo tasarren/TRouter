@@ -258,91 +258,85 @@ export async function getActiveRequests(provider = "", connectionId = "") {
   return { activeRequests, recentRequests, errorProvider, serverNow: Date.now() };
 }
 
-export async function saveRequestUsage(entry) {
-  try {
-    const db = await getAdapter();
-
-    if (!entry.timestamp) entry.timestamp = new Date().toISOString();
-    entry.cost = await calculateCost(entry.provider, entry.model, entry.tokens);
-
-    const tokens = entry.tokens || {};
-    const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
-    const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
-    const failed = entry.status === "error";
-    const latencyMs = Number.isFinite(entry.latency?.total) ? Math.round(entry.latency.total) : null;
-    const ttftMs = Number.isFinite(entry.latency?.ttft) ? Math.round(entry.latency.ttft) : null;
-    const insertRow = () => db.run(
-      `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, cachedTokens, cacheWriteTokens, reasoningTokens, ttftMs, latencyMs, statusCode) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+// Caller owns the transaction so an external batch can commit history and its notification together.
+export function writeUsageRow(db, entry, externalEventId = null) {
+  const tokens = entry.tokens || {};
+  const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
+  const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
+  const failed = entry.status === "error";
+  if (!externalEventId && !failed) {
+    const existing = db.get(
+      `SELECT id, endpoint FROM usageHistory
+       WHERE externalEventId IS NULL AND timestamp = ?
+         AND COALESCE(provider, '') = COALESCE(?, '')
+         AND COALESCE(model, '') = COALESCE(?, '')
+         AND COALESCE(connectionId, '') = COALESCE(?, '')
+         AND COALESCE(apiKey, '') = COALESCE(?, '')
+         AND promptTokens = ?
+         AND completionTokens = ?
+       ORDER BY id DESC LIMIT 1`,
       [
         entry.timestamp, entry.provider || null, entry.model || null,
-        entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
-        promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-        stringifyJson(tokens), stringifyJson(entry.meta || {}),
-        tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
-        tokens.cache_creation_input_tokens || 0,
-        tokens.reasoning_tokens || 0,
-        ttftMs, latencyMs, entry.statusCode ?? (failed ? null : 200),
+        entry.connectionId || null, entry.apiKey || null,
+        promptTokens, completionTokens,
       ]
     );
 
-    // Failures feed the analytics series only: no daily rollup, ring or lifetime count.
-    if (failed) {
-      insertRow();
-      scheduleStatsEvent("update", 250);
-      return;
-    }
-
-    let inserted = false;
-
-    // All 3 writes (history insert, daily upsert, lifetime counter) in ONE transaction.
-    // better-sqlite3 is sync → no JS yield mid-transaction → no race in same process.
-    db.transaction(() => {
-      const existing = db.get(
-        `SELECT id, endpoint FROM usageHistory
-         WHERE timestamp = ?
-           AND COALESCE(provider, '') = COALESCE(?, '')
-           AND COALESCE(model, '') = COALESCE(?, '')
-           AND COALESCE(connectionId, '') = COALESCE(?, '')
-           AND COALESCE(apiKey, '') = COALESCE(?, '')
-           AND promptTokens = ?
-           AND completionTokens = ?
-         ORDER BY id DESC LIMIT 1`,
-        [
-          entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null,
-          promptTokens, completionTokens,
-        ]
-      );
-
-      if (existing) {
-        if (!existing.endpoint && entry.endpoint) {
-          db.run(`UPDATE usageHistory SET endpoint = ? WHERE id = ?`, [entry.endpoint, existing.id]);
-        }
-        return;
+    if (existing) {
+      if (!existing.endpoint && entry.endpoint) {
+        db.run(`UPDATE usageHistory SET endpoint = ? WHERE id = ?`, [entry.endpoint, existing.id]);
       }
-
-      insertRow();
-
-      const dateKey = getLocalDateKey(entry.timestamp);
-      const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
-      const day = row ? parseJson(row.data, {}) : {
-        requests: 0, promptTokens: 0, completionTokens: 0, cost: 0,
-        byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
-      };
-      aggregateEntryToDay(day, entry);
-      db.run(`INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [dateKey, stringifyJson(day)]);
-
-      // Atomic counter increment in same transaction
-      const cur = db.get(`SELECT value FROM _meta WHERE key = 'totalRequestsLifetime'`);
-      const next = (cur ? parseInt(cur.value, 10) : 0) + 1;
-      db.run(`INSERT INTO _meta(key, value) VALUES('totalRequestsLifetime', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(next)]);
-      inserted = true;
-    });
-
-    if (inserted) {
-      pushToRing(entry);
-      scheduleStatsEvent("update", 250);
+      return false;
     }
+  }
+
+  const latencyMs = Number.isFinite(entry.latency?.total) ? Math.round(entry.latency.total) : null;
+  const ttftMs = Number.isFinite(entry.latency?.ttft) ? Math.round(entry.latency.ttft) : null;
+  const { changes } = db.run(
+    `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, cachedTokens, cacheWriteTokens, reasoningTokens, ttftMs, latencyMs, statusCode, externalEventId) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(externalEventId) DO NOTHING`,
+    [
+      entry.timestamp, entry.provider || null, entry.model || null,
+      entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
+      promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
+      stringifyJson(tokens), stringifyJson(entry.meta || {}),
+      tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
+      tokens.cache_creation_input_tokens || 0,
+      tokens.reasoning_tokens || 0,
+      ttftMs, latencyMs, entry.statusCode ?? (failed || externalEventId ? null : 200), externalEventId,
+    ]
+  );
+  if (!changes) return false;
+  if (failed) return true;
+
+  const dateKey = getLocalDateKey(entry.timestamp);
+  const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
+  const day = row ? parseJson(row.data, {}) : {
+    requests: 0, promptTokens: 0, completionTokens: 0, cost: 0,
+    byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
+  };
+  aggregateEntryToDay(day, entry);
+  db.run(`INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [dateKey, stringifyJson(day)]);
+
+  // Atomic counter increment in same transaction
+  const cur = db.get(`SELECT value FROM _meta WHERE key = 'totalRequestsLifetime'`);
+  const next = (cur ? parseInt(cur.value, 10) : 0) + 1;
+  db.run(`INSERT INTO _meta(key, value) VALUES('totalRequestsLifetime', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(next)]);
+  return true;
+}
+
+export function publishUsageRows(entries) {
+  if (!entries.length) return;
+  for (const entry of entries) if (entry.status !== "error") pushToRing(entry);
+  scheduleStatsEvent("update", 250);
+}
+
+export async function saveRequestUsage(entry) {
+  try {
+    const db = await getAdapter();
+    if (!entry.timestamp) entry.timestamp = new Date().toISOString();
+    entry.cost = await calculateCost(entry.provider, entry.model, entry.tokens);
+    if (db.transaction(() => writeUsageRow(db, entry))) publishUsageRows([entry]);
   } catch (e) {
     console.error("Failed to save usage stats:", e);
   }
@@ -772,12 +766,14 @@ function addMetrics(target, row) {
  * per-group breakdown for the whole range. Failed requests count only as errors.
  */
 // WHERE clause shared by the series and the request list.
-function seriesFilter({ from, to, provider, connectionId, model, status, accountType }) {
+function seriesFilter({ from, to, provider, connectionId, model, status, accountType, source }) {
   const conds = ["timestamp >= ?", "timestamp <= ?"];
   const args = [new Date(from).toISOString(), new Date(to).toISOString()];
   if (provider) { conds.push("provider = ?"); args.push(provider); }
   if (connectionId) { conds.push("connectionId = ?"); args.push(connectionId); }
   if (model) { conds.push("model = ?"); args.push(model); }
+  if (source === "opencode") conds.push("externalEventId IS NOT NULL");
+  if (source === "trouter") conds.push("externalEventId IS NULL");
   if (status === "error") conds.push("status = 'error'");
   if (status === "ok") conds.push("COALESCE(status, 'ok') != 'error'");
   if (accountType === "oauth" || accountType === "apikey") {
@@ -787,10 +783,10 @@ function seriesFilter({ from, to, provider, connectionId, model, status, account
   return { where: conds.join(" AND "), args };
 }
 
-export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", accountType = "", groupBy = "model" }) {
+export async function getUsageSeries({ from, to, bucketMs = null, provider = "", connectionId = "", model = "", status = "", accountType = "", source = "", groupBy = "model" }) {
   const db = await getAdapter();
   const step = pickBucketMs(to - from, bucketMs);
-  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType });
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType, source });
   const bucketSql = `CAST((julianday(timestamp) - julianday(?)) * 86400000.0 / ? AS INTEGER)`;
   const bucketArgs = [new Date(from).toISOString(), step];
   const key = groupKeySql(groupBy);
@@ -850,7 +846,7 @@ export async function getUsageSeries({ from, to, bucketMs = null, provider = "",
   }
   for (const list of Object.values(facets)) list.sort();
 
-  const quota = quotaSeries(db, { from, to, step, count, provider, connectionId, accountType });
+  const quota = quotaSeries(db, { from, to, step, count, provider, connectionId, accountType, source });
   if (groupBy === "account") {
     for (const [acc, rise] of Object.entries(quota.riseByAccount)) if (groups[acc]) groups[acc].quota = rise;
   }
@@ -925,11 +921,11 @@ const tokenSplit = (r) => ({
  * tokens per 1% = stepTokens / (rise × 100) without fake zeros. A drop starts a new cycle and is
  * an event: early when it happens before the stored reset time. key = "<connectionId>|<window>".
  */
-export function quotaSeries(db, { from, to, step, count, provider = "", connectionId = "", accountType = "" }) {
-  const { where, args } = seriesFilter({ from, to, provider, connectionId, status: "ok", accountType });
+export function quotaSeries(db, { from, to, step, count, provider = "", connectionId = "", accountType = "", source = "" }) {
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, status: "ok", accountType, source });
   const rows = db.all(
     `SELECT timestamp, connectionId, promptTokens, cachedTokens, cacheWriteTokens, completionTokens, meta
-     FROM usageHistory WHERE ${where} AND connectionId IS NOT NULL AND meta LIKE '%quotaAfter%' ORDER BY connectionId, id`,
+     FROM usageHistory WHERE ${where} AND externalEventId IS NULL AND connectionId IS NOT NULL AND meta LIKE '%quotaAfter%' ORDER BY connectionId, id`,
     args
   );
   const buckets = Array.from({ length: count }, () => ({ levels: {}, rise: {}, stepTokens: {} }));
@@ -982,14 +978,15 @@ const HOUR_SPLIT_MS = HOUR_MS;
  * `quotaAfter` (levels after it: the next row on the same account, since headers lag one
  * request) and `quotaUsed` (≈ share of the measured quota rise in its hour, by token weight).
  */
-export async function getUsageRequests({ from, to, provider = "", connectionId = "", model = "", status = "", accountType = "", page = 1, pageSize = 20, sort = "timestamp", dir = "desc" }) {
+export async function getUsageRequests({ from, to, provider = "", connectionId = "", model = "", status = "", accountType = "", source = "", page = 1, pageSize = 20, sort = "timestamp", dir = "desc" }) {
   const db = await getAdapter();
-  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType });
+  const { where, args } = seriesFilter({ from, to, provider, connectionId, model, status, accountType, source });
   const order = `${REQUEST_SORTS[sort] || "timestamp"} ${dir === "asc" ? "ASC" : "DESC"}, id DESC`;
   const total = db.get(`SELECT COUNT(*) AS c FROM usageHistory WHERE ${where}`, args)?.c || 0;
   const rows = db.all(
     `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, cachedTokens, cacheWriteTokens,
-       completionTokens, reasoningTokens, cost, status, statusCode, ttftMs, latencyMs, meta
+       completionTokens, reasoningTokens, cost, status, statusCode, ttftMs, latencyMs, meta,
+       CASE WHEN externalEventId IS NULL THEN 'trouter' ELSE 'opencode' END AS source
      FROM usageHistory WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize]
   );
@@ -1001,7 +998,7 @@ export async function getUsageRequests({ from, to, provider = "", connectionId =
     if (!hourCache.has(key)) {
       const list = db.all(
         `SELECT id, promptTokens, cachedTokens, cacheWriteTokens, completionTokens, meta FROM usageHistory
-         WHERE connectionId = ? AND timestamp >= ? AND timestamp < ? AND COALESCE(status, 'ok') != 'error' ORDER BY id`,
+         WHERE connectionId = ? AND timestamp >= ? AND timestamp < ? AND COALESCE(status, 'ok') != 'error' AND externalEventId IS NULL ORDER BY id`,
         [conn, new Date(start).toISOString(), new Date(start + HOUR_SPLIT_MS).toISOString()]
       );
       const weight = list.reduce((s, r) => s + quotaWeight(r), 0);
@@ -1013,9 +1010,14 @@ export async function getUsageRequests({ from, to, provider = "", connectionId =
   const items = rows.map((r) => {
     const meta = parseMeta(r.meta);
     const { meta: _drop, ...row } = r;
+    if (row.source === "opencode") {
+      const quota = meta.externalQuota;
+      const quotaAfter = quota?.length ? Object.fromEntries(quota.map(({ window, used, resetAt }) => [window, { used, resetAt }])) : null;
+      return { ...row, quotaAfter, quotaUsed: null };
+    }
     if (!r.connectionId || !meta.quotaAfter) return { ...row, quotaAfter: null, quotaUsed: null };
     const next = db.get(
-      `SELECT meta FROM usageHistory WHERE connectionId = ? AND id > ? AND meta LIKE '%quotaAfter%' ORDER BY id LIMIT 1`,
+      `SELECT meta FROM usageHistory WHERE connectionId = ? AND id > ? AND externalEventId IS NULL AND meta LIKE '%quotaAfter%' ORDER BY id LIMIT 1`,
       [r.connectionId, r.id]
     );
     const quotaAfter = parseQuota(next ? parseMeta(next.meta).quotaAfter : meta.quotaAfter);

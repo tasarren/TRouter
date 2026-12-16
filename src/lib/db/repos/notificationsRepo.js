@@ -9,7 +9,10 @@ const LIST_LIMIT = 200;
  * replayed event write it once). Returns true when a new row was stored.
  */
 export async function addNotification({ kind, connectionId = null, title, body = "", data = null, dedupeKey = null }) {
-  const db = await getAdapter();
+  return writeNotification(await getAdapter(), { kind, connectionId, title, body, data, dedupeKey });
+}
+
+export function writeNotification(db, { kind, connectionId, title, body, data, dedupeKey }) {
   const { changes } = db.run(
     `INSERT INTO notifications(createdAt, kind, connectionId, title, body, data, dedupeKey) VALUES(?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(dedupeKey) DO NOTHING`,

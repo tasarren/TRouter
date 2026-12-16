@@ -1,0 +1,65 @@
+import { Plugin } from "@opencode/plugin";
+import { baseURL, record, registerCatalog, sources } from "./catalog.ts";
+import { trouter } from "./rpc.ts";
+import { registerTelemetry } from "./telemetry.ts";
+
+function served(headers: Headers) {
+  const model = headers.get("x-trouter-model");
+  if (!model) return;
+  const ttl = Number(headers.get("x-trouter-cache-ttl"));
+  const windows = (headers.get("x-trouter-quota") ?? "").split(";").flatMap((entry) => {
+    const match = /^(\w+)=([\d.]+)@(\d+)$/.exec(entry);
+    if (!match) return [];
+    const used = Number(match[2]);
+    const resetAt = Number(match[3]) * 1000;
+    return used >= 0 && used <= 1 && Number.isSafeInteger(resetAt) ? [{ window: match[1], used, resetAt }] : [];
+  });
+  return { model, account: headers.get("x-trouter-account") ?? undefined, windows, ttl: ttl > 0 && Number.isFinite(ttl) ? ttl : undefined, at: Date.now() };
+}
+
+const shared = globalThis as typeof globalThis & { __trouterPluginServed?: Map<string, NonNullable<ReturnType<typeof served>>> };
+const last = shared.__trouterPluginServed ??= new Map();
+
+export default Plugin.define({
+  id: "@tasarren/trouter-opencode",
+  async setup(ctx) {
+    const providers = sources(ctx.options);
+    await registerCatalog(ctx, providers);
+    const options = record(record(ctx.options).telemetry);
+    const url = baseURL(options.baseURL) ?? (options.baseURL === undefined ? providers[0]?.url : undefined);
+    const keyEnv = options.keyEnv ?? "TROUTER_TELEMETRY_KEY";
+    const key = typeof keyEnv === "string" && /^[A-Z_][A-Z0-9_]*$/.test(keyEnv) ? process.env[keyEnv]?.trim() : undefined;
+    const registration = await ctx.rpc.register(trouter, {
+      last: async (input) => last.get(String(record(input).sessionID ?? "")) ?? {},
+      quota: async (_input, context) => {
+        if (!url || !key) return { available: false };
+        try {
+          const response = await fetch(`${url}/trouter/usage/quota-summary`, {
+            headers: { Authorization: `Bearer ${key}` }, redirect: "error",
+            signal: AbortSignal.any([context.signal, AbortSignal.timeout(3000)]),
+          });
+          if (response.ok) {
+            const { accounts, google } = record(await response.json());
+            return { available: true, accounts, google };
+          }
+        } catch { /* TUI readout is optional. */ }
+        return { available: false };
+      },
+    });
+    const hook = await ctx.session.hook("http.response", ({ sessionID, response }) => {
+      const value = served(response.headers);
+      if (!value) return;
+      last.delete(sessionID);
+      last.set(sessionID, value);
+      const oldest = last.keys().next();
+      if (last.size > 256 && !oldest.done) last.delete(oldest.value);
+    });
+    const telemetry = url && key && options.enabled === true
+      ? await registerTelemetry(ctx, { baseURL: url, key, routerURLs: [...providers.map((provider) => provider.url), url] })
+      : undefined;
+    return async () => {
+      if (typeof telemetry === "function") await telemetry();
+      await Promise.all([registration.dispose(), hook.dispose()]);
+    };
+  },
+});

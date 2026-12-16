@@ -249,6 +249,13 @@ export async function runMigrationOnce(adapter) {
   // 2. Additive sync (auto add missing columns/indexes declared in TABLES)
   syncSchemaFromTables(adapter);
 
+  // Routed and external usage writes both require this conflict target. Create
+  // it after column sync (including on unstamped DBs) and fail boot on error.
+  adapter.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_uh_external_event ON usageHistory(externalEventId)");
+  // IF NOT EXISTS can no-op if an incompatible index already occupies the name.
+  adapter.get(`EXPLAIN INSERT INTO usageHistory(timestamp, externalEventId) VALUES(NULL, NULL)
+               ON CONFLICT(externalEventId) DO NOTHING`);
+
   // Stamp the schema version we just reached so future boots skip re-backup.
   setMetaSync(adapter, "backupSchemaVersion", SCHEMA_VERSION);
 

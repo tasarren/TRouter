@@ -15,11 +15,13 @@ export async function GET(request) {
     if (bucket != null && !SERIES_BUCKETS_MS.includes(bucket)) return NextResponse.json({ error: "Invalid bucket" }, { status: 400 });
     const groupBy = q.get("groupBy") || "model";
     if (!SERIES_GROUPS.includes(groupBy)) return NextResponse.json({ error: "Invalid groupBy" }, { status: 400 });
+    const source = q.get("source") || "";
+    if (!["", "opencode", "trouter"].includes(source)) return NextResponse.json({ error: "Invalid source" }, { status: 400 });
     const status = q.get("status") || "";
     if (status && status !== "ok" && status !== "error") return NextResponse.json({ error: "Invalid status" }, { status: 400 });
 
     return NextResponse.json(await getUsageSeries({
-      ...range, bucketMs: bucket, groupBy, status,
+      ...range, bucketMs: bucket, groupBy, source, status,
       provider: q.get("provider") || "", connectionId: q.get("account") || "", model: q.get("model") || "",
       accountType: ["oauth", "apikey"].includes(q.get("accountType")) ? q.get("accountType") : "",
     }));

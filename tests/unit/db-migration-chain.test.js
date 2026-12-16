@@ -60,6 +60,49 @@ describe("Schema migrations", () => {
     expect(JSON.parse(settings.data)).toEqual({ foo: "bar" });
   });
 
+  async function seedUsageHistory(version, brokenIndex = false) {
+    const { DATA_FILE, ensureDirs } = await import("@/lib/db/paths.js");
+    const { TABLES, buildCreateTableSql } = await import("@/lib/db/schema.js");
+    const { default: initSqlJs } = await import("sql.js");
+    const { Database } = await initSqlJs();
+    ensureDirs();
+    const fixture = new Database();
+    try {
+      const { externalEventId: _newColumn, ...oldColumns } = TABLES.usageHistory.columns;
+      fixture.exec(buildCreateTableSql("usageHistory", { columns: oldColumns }));
+      fixture.run(`INSERT INTO usageHistory(timestamp, model, promptTokens) VALUES('2026-01-01T10:00:00.000Z', 'old', 12)`);
+      if (version) {
+        fixture.exec(buildCreateTableSql("_meta", TABLES._meta));
+        fixture.run(`INSERT INTO _meta(key, value) VALUES('schemaVersion', ?)`, [String(version)]);
+      }
+      if (brokenIndex) fixture.exec(`CREATE INDEX idx_uh_external_event ON usageHistory(model)`);
+      fs.writeFileSync(DATA_FILE, fixture.export());
+    } finally {
+      fixture.close();
+    }
+  }
+
+  it.each([0, 2])("keeps existing usage and accepts routed writes after upgrading schema %i", async (version) => {
+    await seedUsageHistory(version);
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const { saveRequestUsage } = await import("@/lib/db/repos/usageRepo.js");
+    const db = await getAdapter();
+    await saveRequestUsage({ provider: "codex", model: "new", tokens: { input_tokens: 17 } });
+    expect(db.all(`SELECT model, promptTokens, externalEventId FROM usageHistory ORDER BY id`)).toEqual([
+      { model: "old", promptTokens: 12, externalEventId: null },
+      { model: "new", promptTokens: 17, externalEventId: null },
+    ]);
+    expect(db.all(`PRAGMA index_list(usageHistory)`)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "idx_uh_external_event", unique: 1 }),
+    ]));
+  });
+
+  it("rejects startup when an incompatible index blocks usage event deduplication", async () => {
+    await seedUsageHistory(2, true);
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    await expect(getAdapter()).rejects.toThrow(/ON CONFLICT clause does not match/);
+  });
+
   it("fresh DB + legacy db.json → imports data automatically", async () => {
     // Simulate user upgrading: place legacy JSON in DATA_DIR before first boot
     const legacy = {

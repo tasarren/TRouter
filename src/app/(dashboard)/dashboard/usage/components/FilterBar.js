@@ -3,7 +3,9 @@
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 
-export const EMPTY_FILTERS = { provider: "", account: "", model: "", status: "", accountType: "" };
+export const EMPTY_FILTERS = { provider: "", account: "", model: "", status: "", accountType: "", source: "" };
+
+export const usageProviderLabel = (provider) => provider === "google-ai-plan" ? "Google AI Ultra (OpenCode)" : provider;
 
 export const GRANULARITY = [
   { value: "", label: "Auto" },
@@ -42,7 +44,7 @@ export default function FilterBar({ filters, onFiltersChange, facets, accountNam
         Provider
         <select aria-label="Provider" value={filters.provider} onChange={(e) => setFilter("provider", e.target.value)} className={selectClass}>
           <option value="">All</option>
-          {facets.providers.map((p) => <option key={p} value={p}>{p}</option>)}
+          {facets.providers.map((p) => <option key={p} value={p}>{usageProviderLabel(p)}</option>)}
         </select>
       </label>
       <label className="flex items-center gap-1.5 text-xs text-text-muted">
@@ -65,6 +67,14 @@ export default function FilterBar({ filters, onFiltersChange, facets, accountNam
           <option value="">All</option>
           <option value="oauth">Subscription (OAuth)</option>
           <option value="apikey">API key</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5 text-xs text-text-muted">
+        Source
+        <select aria-label="Source" value={filters.source || ""} onChange={(e) => setFilter("source", e.target.value)} className={selectClass}>
+          <option value="">All</option>
+          <option value="trouter">TRouter</option>
+          <option value="opencode">Direct OpenCode</option>
         </select>
       </label>
       <label className="flex items-center gap-1.5 text-xs text-text-muted">
