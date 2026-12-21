@@ -248,7 +248,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       const cacheDetails = (cacheRead > 0 || cacheCreate > 0)
         ? { prompt_tokens_details: {
               ...(cacheRead > 0 ? { cached_tokens: cacheRead } : {}),
-              ...(cacheCreate > 0 ? { cache_creation_tokens: cacheCreate } : {}) } }
+              ...(cacheCreate > 0 ? { cache_creation_tokens: cacheCreate, cache_write_tokens: cacheCreate } : {}) } }
         : {};
       let finalResp;
 

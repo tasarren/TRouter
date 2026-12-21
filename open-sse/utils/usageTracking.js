@@ -17,43 +17,9 @@ export const COLORS = {
   cyan: "\x1b[36m"
 };
 
-// Buffer tokens to prevent context errors
-const BUFFER_TOKENS = 2000;
-
 // Get HH:MM:SS timestamp
 function getTimeString() {
   return new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-/**
- * Add buffer tokens to usage to prevent context errors
- * @param {object} usage - Usage object (any format)
- * @returns {object} Usage with buffer added
- */
-export function addBufferToUsage(usage) {
-  if (!usage || typeof usage !== "object") return usage;
-
-  const result = { ...usage };
-
-  // Claude format
-  if (result.input_tokens !== undefined) {
-    result.input_tokens += BUFFER_TOKENS;
-  }
-
-  // OpenAI format
-  if (result.prompt_tokens !== undefined) {
-    result.prompt_tokens += BUFFER_TOKENS;
-  }
-
-  // Calculate or update total_tokens
-  if (result.total_tokens !== undefined) {
-    result.total_tokens += BUFFER_TOKENS;
-  } else if (result.prompt_tokens !== undefined && result.completion_tokens !== undefined) {
-    // Calculate total_tokens if not exists
-    result.total_tokens = result.prompt_tokens + result.completion_tokens;
-  }
-
-  return result;
 }
 
 export function filterUsageForFormat(usage, targetFormat) {
@@ -108,7 +74,20 @@ export function filterUsageForFormat(usage, targetFormat) {
     fields = formatFields.default;
   }
 
-  return pickFields(fields);
+  const filtered = pickFields(fields);
+  if (fields !== formatFields.default) return filtered;
+
+  // OpenAI shape: cache reads/writes are subsets of prompt_tokens, listed in prompt_tokens_details.
+  // Without cache_write_tokens clients count cache writes as uncached input.
+  const details = { ...usage.prompt_tokens_details };
+  const cacheWrite = details.cache_write_tokens ?? details.cache_creation_tokens ?? usage.cache_creation_input_tokens;
+  if (cacheWrite > 0) details.cache_write_tokens = cacheWrite;
+  if (usage.cached_tokens > 0) details.cached_tokens ??= usage.cached_tokens;
+  if (Object.keys(details).length) filtered.prompt_tokens_details = details;
+  if (filtered.total_tokens === undefined && filtered.prompt_tokens !== undefined && filtered.completion_tokens !== undefined) {
+    filtered.total_tokens = filtered.prompt_tokens + filtered.completion_tokens;
+  }
+  return filtered;
 }
 
 /**
@@ -379,20 +358,20 @@ export function estimateOutputTokens(contentLength) {
 export function formatUsage(inputTokens, outputTokens, targetFormat) {
   // Claude format uses input_tokens/output_tokens
   if (targetFormat === FORMATS.CLAUDE) {
-    return addBufferToUsage({ 
-      input_tokens: inputTokens, 
-      output_tokens: outputTokens, 
-      estimated: true 
-    });
+    return {
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      estimated: true
+    };
   }
 
   // Default: OpenAI format (works for openai, gemini, responses, etc.)
-  return addBufferToUsage({
+  return {
     prompt_tokens: inputTokens,
     completion_tokens: outputTokens,
     total_tokens: inputTokens + outputTokens,
     estimated: true
-  });
+  };
 }
 
 /**
