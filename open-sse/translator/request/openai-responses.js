@@ -346,11 +346,19 @@ export function openaiToOpenAIResponsesRequest(model, body, stream, credentials)
     if (msg.role === ROLE.SYSTEM || msg.role === ROLE.DEVELOPER) {
       // Use the first instruction-bearing message as instructions.
       // OpenAI recommends role="developer" for GPT-5/Codex as the system-level prompt.
+      const text = extractInstructionsText(msg.content);
       if (!hasSystemMessage) {
-        result.instructions = extractInstructionsText(msg.content);
+        result.instructions = text;
         hasSystemMessage = true;
+      } else if (text) {
+        // Later ones keep their place in the conversation, so the cached prefix does not change.
+        result.input.push({
+          type: RESPONSES_ITEM.MESSAGE,
+          role: msg.role,
+          content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text }]
+        });
       }
-      continue; // Skip instruction messages in input
+      continue;
     }
 
     // Convert user/assistant messages to input items

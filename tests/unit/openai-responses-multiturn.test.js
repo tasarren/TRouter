@@ -8,7 +8,38 @@ import {
   openaiResponsesToOpenAIRequest,
 } from "../../open-sse/translator/request/openai-responses.js";
 import { GrokCliExecutor, _resetGrokCliTurnStore } from "../../open-sse/executors/grok-cli.js";
+import { CodexExecutor } from "../../open-sse/executors/codex.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
+
+describe("openai → responses system messages", () => {
+  const messages = [
+    { role: "system", content: "first" },
+    { role: "developer", content: [{ type: "text", text: "second" }] },
+    { role: "user", content: "hi" },
+    { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "run", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "call_1", content: "done" },
+    { role: "system", content: "late" },
+    { role: "system", content: "" },
+    { role: "user", content: "next" },
+  ];
+  const outline = (body) => body.input.map((i) => (i.type === "message" ? `${i.role}:${i.content[0].text}` : i.type));
+
+  it("keeps every system message, in its place", () => {
+    const out = openaiToOpenAIResponsesRequest("m", { messages }, true, null);
+    expect(out.instructions).toBe("first");
+    expect(outline(out)).toEqual(["developer:second", "user:hi", "function_call", "function_call_output", "system:late", "user:next"]);
+  });
+
+  it("sends later ones to Codex as developer messages, in both request shapes", () => {
+    for (const model of ["gpt-6.3-astra", "gpt-6-luna"]) {
+      const translated = translateRequest("openai", "openai-responses", model, { model, messages: structuredClone(messages) }, true, { connectionId: "c" }, "codex");
+      const out = new CodexExecutor().transformRequest(model, translated, true, { connectionId: "c" });
+      expect(outline(out).filter((line) => /second|late/.test(line))).toEqual(["developer:second", "developer:late"]);
+      expect(outline(out).some((line) => line.startsWith("system:"))).toBe(false);
+      expect(JSON.stringify(out).match(/"first"/g)).toHaveLength(1);
+    }
+  });
+});
 
 describe("openai ↔ responses multi-turn reasoning", () => {
   it("openai→responses re-emits reasoning item with summary + encrypted_content", () => {
