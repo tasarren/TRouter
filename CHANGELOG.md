@@ -1,3 +1,34 @@
+# v0.1.3 (2026-12-22) — TRouter
+
+This release adds a plugin for OpenCode 2 and corrects the token usage that TRouter reports to clients.
+
+## OpenCode plugin
+
+- Discover TRouter models and their reasoning variants in OpenCode 2, and see which model and account served a response.
+- Optionally report model calls that OpenCode sends directly to other providers. The plugin never sends prompts, responses or provider credentials. Reporting needs its own key, `TROUTER_TELEMETRY_KEY`.
+- See account quotas in OpenCode with `/trouter-quota`.
+- Direct Codex calls appear under the matching TRouter account and can notify you that the account was used outside TRouter.
+- Google AI Ultra usage in OpenCode appears as Antigravity, under the account with the same email. The plugin sends only a hash of that email. The account's card in **Quota Tracker** shows this usage on its own line, because it is separate from the Antigravity quota.
+
+See the [plugin guide](./integrations/opencode-plugin/README.md) to install it.
+
+## Usage
+
+- New **Source** filter: separate direct OpenCode traffic from requests that went through TRouter.
+- The account and model filters now follow the selected provider, and deleted accounts no longer appear in the account filter.
+
+## Fixed
+
+- Report cache writes to OpenAI-format clients in `prompt_tokens_details.cache_write_tokens`. Clients such as OpenCode counted them as uncached input before.
+- Stop adding 2,000 tokens to the input usage reported to clients. Clients that compact a conversation based on reported usage may do so slightly later than before.
+- Include cached tokens in the input count of non-streaming Claude responses to OpenAI-format clients.
+
+## Upgrade
+
+The database gains a column at startup, and TRouter backs up the database first. To use direct call reporting, set a random `TROUTER_TELEMETRY_KEY` for the server. Reporting stays off without it. Set `TROUTER_VERSION=0.1.3` to pin this release, then follow the [update instructions](./docker/README.md#update).
+
+Full diff: [v0.1.2…v0.1.3](https://github.com/tasarren/TRouter/compare/v0.1.2...v0.1.3).
+
 # v0.1.2 (2026-12-15) — TRouter
 
 This release adds quota analytics so you can see how much work each percent of a Claude or Codex subscription buys, and spot when a provider changes it.
