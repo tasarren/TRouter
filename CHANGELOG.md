@@ -1,3 +1,15 @@
+# v0.1.4 (2026-12-22) — TRouter
+
+## Fixed
+
+- Keep every system and developer message when a Chat Completions request goes to a Responses model, such as the Codex models. TRouter used to send only the first one and drop the others without an error. Later messages now keep their place in the conversation.
+
+## Upgrade
+
+The database does not change. Set `TROUTER_VERSION=0.1.4` to pin this release, then follow the [update instructions](./docker/README.md#update).
+
+Full diff: [v0.1.3…v0.1.4](https://github.com/tasarren/TRouter/compare/v0.1.3...v0.1.4).
+
 # v0.1.3 (2026-12-22) — TRouter
 
 This release adds a plugin for OpenCode 2 and corrects the token usage that TRouter reports to clients.
